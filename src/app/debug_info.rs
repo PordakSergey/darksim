@@ -179,6 +179,9 @@ impl DebugInfo<'_> {
         if let Some(material) = structures.floor((x, z)) {
             write!(out, ", пол ({})", material_name(material.item()))?;
         }
+        if let Some(material) = structures.bridge((x, z)) {
+            write!(out, ", мост ({})", material_name(material.item()))?;
+        }
         if let Some(material) = structures.roof((x, z)) {
             write!(out, ", крыша ({})", material_name(material.item()))?;
         }

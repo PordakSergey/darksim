@@ -1,5 +1,6 @@
-//! То, что строится по клеткам: стены, окна, двери, пол и факелы.
+//! То, что строится по клеткам: стены, окна, двери, пол, мосты и факелы.
 
+mod bridges;
 mod design;
 mod light_mask;
 mod parts;
@@ -17,10 +18,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     area::{SIDES, TilePos, offset},
-    map::{Map, TileKind},
+    map::{MAP_SIZE, Map, TileKind},
     picking::Aabb,
     scene::Object,
 };
+use bridges::Shore;
 use rooms::Rooms;
 
 pub use design::{Design, Material, Structure};
@@ -42,12 +44,18 @@ pub struct Structures {
     /// Из чего пол в клетке.
     #[serde(with = "crate::save::pairs")]
     floors: BTreeMap<TilePos, Material>,
+    /// Мосты над водой.
+    #[serde(with = "crate::save::pairs")]
+    bridges: BTreeMap<TilePos, Material>,
     /// Крыша над клеткой: третий слой, поверх стен и мебели.
     #[serde(with = "crate::save::pairs")]
     roofs: BTreeMap<TilePos, Material>,
     /// Скалы: к ним примыкают стены, и комнату они замыкают наравне со стенами.
     #[serde(skip)]
     rocks: BTreeSet<TilePos>,
+    /// Клетки с водой: по ним мост узнаёт, где берег, а где нужны перила.
+    #[serde(skip)]
+    water: BTreeSet<TilePos>,
     #[serde(skip)]
     rooms: Rooms,
 }
@@ -71,10 +79,19 @@ impl Structures {
         self.floors.get(&tile).copied()
     }
 
-    /// Запоминает, где скалы. Нужно один раз для новой карты.
-    pub fn set_rocks(&mut self, map: &Map) {
-        let rocks = map.tiles().filter(|(.., tile)| tile.kind == TileKind::Rock);
-        self.rocks = rocks.map(|(x, z, _)| (x as i32, z as i32)).collect();
+    /// Из чего мост в клетке.
+    pub fn bridge(&self, tile: TilePos) -> Option<Material> {
+        self.bridges.get(&tile).copied()
+    }
+
+    /// Запоминает, где скалы и вода. Нужно один раз для новой карты.
+    pub fn set_ground(&mut self, map: &Map) {
+        let tiles = |fits: fn(TileKind) -> bool| {
+            let tiles = map.tiles().filter(move |(.., tile)| fits(tile.kind));
+            tiles.map(|(x, z, _)| (x as i32, z as i32)).collect()
+        };
+        self.rocks = tiles(|kind| kind == TileKind::Rock);
+        self.water = tiles(TileKind::is_wet);
     }
 
     /// Скалу выкопали. Потом нужно вызвать `update_rooms`.
@@ -89,6 +106,10 @@ impl Structures {
             self.floors.insert(tile, design.material);
             return;
         }
+        if design.structure == Structure::Bridge {
+            self.bridges.insert(tile, design.material);
+            return;
+        }
         if design.structure == Structure::Roof {
             self.roofs.insert(tile, design.material);
             return;
@@ -99,7 +120,7 @@ impl Structures {
         self.standing.insert(tile, design);
     }
 
-    /// Сносит верхнее: крышу, потом то, что стоит в клетке, потом пол.
+    /// Сносит верхнее: крышу, потом то, что стоит в клетке, потом пол или мост.
     /// Возвращает то, что снёс.
     pub fn remove(&mut self, tile: TilePos) -> Option<Design> {
         if let Some(material) = self.roofs.remove(&tile) {
@@ -109,7 +130,9 @@ impl Structures {
             });
         }
         let standing = self.standing.remove(&tile);
-        standing.or_else(|| self.floors.remove(&tile).map(floor_of))
+        standing
+            .or_else(|| self.floors.remove(&tile).map(floor_of))
+            .or_else(|| self.bridges.remove(&tile).map(bridge_of))
     }
 
     /// Все постройки, кроме крыш: сначала пол, потом то, что на нём стоит.
@@ -117,7 +140,9 @@ impl Structures {
         let floors = self.floors.iter();
         let floors = floors.map(|(&tile, &material)| (tile, floor_of(material)));
         let standing = self.standing.iter().map(|(&tile, &what)| (tile, what));
-        floors.chain(standing)
+        let bridges = self.bridges.iter();
+        let bridges = bridges.map(|(&tile, &material)| (tile, bridge_of(material)));
+        floors.chain(bridges).chain(standing)
     }
 
     /// Блоки, по которым мышь попадает в стену, окно или дверь. Начало координат
@@ -183,11 +208,8 @@ impl Structures {
     }
 
     /// Детали, из которых состоит постройка в клетке. `ground`: высота земли.
-    pub fn objects(&self, tile: TilePos, design: Design, ground: f32) -> Vec<Object> {
-        self.planned_objects(tile, design, ground, |_| false)
-    }
-
-    /// То же для примерки: как будто в клетках, где `planned`, уже стоит стена.
+    /// `planned`: в этих клетках считаем, что стена уже стоит,
+    /// а для моста уже лежит мост.
     pub fn planned_objects(
         &self,
         tile: TilePos,
@@ -195,6 +217,10 @@ impl Structures {
         ground: f32,
         planned: impl Fn(TilePos) -> bool,
     ) -> Vec<Object> {
+        if design.structure == Structure::Bridge {
+            let shore = |tile| self.shore(tile, &planned);
+            return bridges::objects(tile, design.material, ground, shore);
+        }
         let mut parts = parts::objects(
             tile,
             design,
@@ -210,9 +236,31 @@ impl Structures {
         parts
     }
 
+    /// Что видно с моста в этой стороне.
+    fn shore(&self, tile: TilePos, planned: impl Fn(TilePos) -> bool) -> Shore {
+        let map = 0..MAP_SIZE as i32;
+        let is_outside = !map.contains(&tile.0) || !map.contains(&tile.1);
+        if self.bridges.contains_key(&tile) || planned(tile) {
+            Shore::Bridge
+        } else if is_outside || self.water.contains(&tile) {
+            Shore::Water
+        } else if self.rocks.contains(&tile) {
+            Shore::Rock
+        } else {
+            Shore::Land
+        }
+    }
+
     /// Тянется ли к этой клетке соседняя стена: там преграда или скала.
     fn joins_walls(&self, tile: TilePos) -> bool {
         self.standing(tile).is_some_and(Structure::is_barrier) || self.rocks.contains(&tile)
+    }
+}
+
+fn bridge_of(material: Material) -> Design {
+    Design {
+        structure: Structure::Bridge,
+        material,
     }
 }
 
@@ -257,7 +305,8 @@ mod tests {
         structures.set((12, 8), Structure::Torch);
         structures.update_rooms();
         let lit = |structures: &Structures| {
-            let parts = structures.objects(window, Structure::Window.into(), 0.0);
+            let parts =
+                structures.planned_objects(window, Structure::Window.into(), 0.0, |_| false);
             parts.iter().any(|part| part.lit)
         };
         assert!(!lit(&structures));

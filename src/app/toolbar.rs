@@ -53,6 +53,7 @@ impl Category {
                 Tool::Build(Structure::Bed),
                 Tool::Build(Structure::Hearth),
                 Tool::Build(Structure::Roof),
+                Tool::Build(Structure::Bridge),
             ],
             Self::Orders => &[
                 Tool::Chop,
@@ -151,6 +152,7 @@ impl Toolbar {
             KeyCode::Digit6 => 5,
             KeyCode::Digit7 => 6,
             KeyCode::Digit8 => 7,
+            KeyCode::Digit9 => 8,
             _ => return None,
         };
         let tools = self.open.unwrap_or(Category::Build).tools();

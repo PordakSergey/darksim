@@ -67,6 +67,13 @@ pub enum MeshKind {
     StoneWallArm,
     StoneFloor,
     StoneFloorQuarter,
+    BridgeDeck,
+    BridgeRail,
+    /// Сходни с моста на берег.
+    BridgeEnd,
+    StoneBridgeDeck,
+    StoneBridgeRail,
+    StoneBridgeEnd,
     StoneDoor,
     StoneWindow,
     StoneTorch,
@@ -107,7 +114,7 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 61] = [
         Self::Cube,
         Self::Plane,
         Self::Spruce,
@@ -134,6 +141,12 @@ impl MeshKind {
         Self::StoneWallArm,
         Self::StoneFloor,
         Self::StoneFloorQuarter,
+        Self::BridgeDeck,
+        Self::BridgeRail,
+        Self::BridgeEnd,
+        Self::StoneBridgeDeck,
+        Self::StoneBridgeRail,
+        Self::StoneBridgeEnd,
         Self::StoneDoor,
         Self::StoneWindow,
         Self::StoneTorch,
@@ -215,6 +228,12 @@ impl MeshKind {
                 | Self::StoneDoor
                 | Self::StoneBed
                 | Self::StoneFloor
+                | Self::BridgeDeck
+                | Self::BridgeRail
+                | Self::BridgeEnd
+                | Self::StoneBridgeDeck
+                | Self::StoneBridgeRail
+                | Self::StoneBridgeEnd
                 | Self::BerryBush
                 | Self::CropPlot
         )
@@ -410,7 +429,7 @@ impl Scene {
     pub fn restore(&mut self, config: Arc<Config>) -> Result<()> {
         ensure!(self.map.is_complete(), "карта другого размера");
         self.config = config;
-        self.structures.set_rocks(&self.map);
+        self.structures.set_ground(&self.map);
         self.structures_changed();
         // Файл могли править руками: пометка без дерева уронила бы игру.
         let objects = &self.objects;
@@ -430,7 +449,7 @@ impl Scene {
 
     fn with_config(map: Map, config: Arc<Config>) -> Self {
         let mut structures = Structures::default();
-        structures.set_rocks(&map);
+        structures.set_ground(&map);
         Self {
             map,
             objects: BTreeMap::new(),

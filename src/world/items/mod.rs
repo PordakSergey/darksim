@@ -171,7 +171,7 @@ impl Scene {
             && !self.work.has_tree(tile)
             && self.bushes.get(tile).is_none()
             && self.fields.get(tile).is_none()
-            && !self.is_ford(tile)
+            && !self.is_over_water(tile)
             && self.walk_cost(tile, tile).is_some()
     }
 

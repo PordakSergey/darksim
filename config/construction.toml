@@ -26,6 +26,11 @@ stone = { amount = 4, seconds = 8.0 }
 wood = { amount = 1, seconds = 1.0 }
 stone = { amount = 1, seconds = 2.0 }
 
+# За клетку моста.
+[bridge]
+wood = { amount = 2, seconds = 3.0 }
+stone = { amount = 3, seconds = 6.0 }
+
 [torch]
 wood = { amount = 1, seconds = 1.5 }
 stone = { amount = 2, seconds = 3.0 }

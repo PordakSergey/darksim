@@ -53,6 +53,9 @@ impl Tool {
                 Structure::Door => "Щёлкните по стене: дверь врежется в неё",
                 Structure::Window => "Щёлкните по стене: ночью светится, если в комнате факел",
                 Structure::Floor => "Протяните через комнату, стены пол не заденет",
+                Structure::Bridge => {
+                    "Протяните над водой от берега: строят с суши, клетка за клеткой"
+                }
                 Structure::Torch => "Щёлкните, где поставить",
                 Structure::Bed => "Щёлкните, где поставить: изголовье встанет к стене",
                 Structure::Hearth => "Щёлкните, где поставить: греет комнату, дрова принесут сами",
@@ -105,7 +108,7 @@ impl BuildTool {
             Tool::Build(structure) => {
                 let is_area = matches!(
                     structure,
-                    Structure::Wall | Structure::Floor | Structure::Roof
+                    Structure::Wall | Structure::Floor | Structure::Bridge | Structure::Roof
                 );
                 // Дверь и мебель ставят по одной, туда, где отпустили кнопку.
                 let area = if is_area {

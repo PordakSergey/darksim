@@ -15,6 +15,8 @@ use super::{
 
 /// Насколько подсветка клетки приподнята над землёй, чтобы не слиться с полом.
 const HIGHLIGHT_LIFT: f32 = 0.07;
+/// Верх настила над берегом, как у модели в `assets/blender/bridges.py`.
+const BRIDGE_TOP: f32 = 0.05;
 
 /// Задуманное игроком действие. Пока кнопка мыши не отпущена, это примерка.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,6 +109,9 @@ impl Scene {
         self.drop_refund(tile, design);
         self.collapse_roofs();
         self.structures_changed();
+        if design.structure == Structure::Bridge {
+            self.bring_ashore();
+        }
         true
     }
 
@@ -170,6 +175,16 @@ impl Scene {
 
     /// Можно ли поставить постройку в клетку.
     fn verdict(&self, tile: TilePos, design: Design) -> Verdict {
+        if design.structure == Structure::Bridge {
+            let bridge = self.blueprints.bridge(tile);
+            let bridge = bridge.or_else(|| self.structures.bridge(tile));
+            // Мост тянут от берега до берега: сушу по краям просто пропускаем.
+            return if !self.is_over_water(tile) || bridge == Some(design.material) {
+                Verdict::Skip
+            } else {
+                Verdict::Build
+            };
+        }
         if !self.is_buildable(tile) {
             return Verdict::Blocked;
         }
@@ -227,15 +242,36 @@ impl Scene {
         })
     }
 
-    pub(super) fn is_ford(&self, tile: TilePos) -> bool {
+    /// Вода ли здесь, пусть даже это брод или над ней мост. Тут не спят и ничего
+    /// не кладут.
+    pub(super) fn is_over_water(&self, tile: TilePos) -> bool {
         let ground = self.map.get(tile.0, tile.1);
-        ground.is_some_and(|ground| ground.kind == TileKind::Ford)
+        ground.is_some_and(|ground| ground.kind.is_wet())
     }
 
     pub(super) fn tile_height(&self, tile: TilePos) -> f32 {
         self.map
             .get(tile.0, tile.1)
             .map_or(WATER_LEVEL, |tile| tile.height)
+    }
+
+    /// Высота того, на что ступают: земля или настил моста.
+    pub(super) fn surface_height(&self, tile: TilePos) -> f32 {
+        if self.structures.bridge(tile).is_some() {
+            map::PLAIN_HEIGHT + BRIDGE_TOP
+        } else {
+            self.tile_height(tile)
+        }
+    }
+
+    /// От какой высоты строится постройка. Мост лежит вровень с берегами, а не
+    /// с водой.
+    pub(super) fn base_height(&self, tile: TilePos, design: Design) -> f32 {
+        if design.structure == Structure::Bridge {
+            map::PLAIN_HEIGHT
+        } else {
+            self.tile_height(tile)
+        }
     }
 
     /// Все постройки. Выделено то, что собираются снести, и пол
@@ -246,7 +282,7 @@ impl Scene {
         let in_selected_room = |tile| selected_room.is_some_and(|room| room.tiles.contains(&tile));
         let replaced = self.replaced_by_plan();
         for (tile, design) in self.structures.iter() {
-            let is_floor = design.structure == Structure::Floor;
+            let is_floor = design.structure.is_underfoot();
             // Вместо старого показываем примерку нового, вдвоём они рябят.
             if replaced.contains(&(tile, is_floor)) {
                 continue;
@@ -256,8 +292,14 @@ impl Scene {
                 _ if is_floor && in_selected_room(tile) => Mark::Selected,
                 _ => Mark::None,
             };
-            let ground = self.tile_height(tile);
-            let mut parts = self.structures.objects(tile, design, ground);
+            let ground = self.base_height(tile, design);
+            // Недостроенный мост продолжается, перила на его конце не нужны.
+            let is_joined = |tile| {
+                design.structure == Structure::Bridge && self.is_blueprint_joined(tile, design)
+            };
+            let mut parts = self
+                .structures
+                .planned_objects(tile, design, ground, is_joined);
             if design.structure == Structure::Door {
                 open_door(&mut parts, self.door_opening(tile));
             }
@@ -319,7 +361,7 @@ impl Scene {
         if design.structure == Structure::Roof {
             return BTreeSet::new();
         }
-        let is_floor = design.structure == Structure::Floor;
+        let is_floor = design.structure.is_underfoot();
         let tiles = design.tiles(area).into_iter();
         tiles
             .filter(|&tile| self.verdict(tile, design) == Verdict::Build)
@@ -334,12 +376,10 @@ impl Scene {
             .copied()
             .filter(|&tile| self.verdict(tile, design) == Verdict::Build)
             .collect();
-        // Стены из плана стыкуются и друг с другом, и с уже построенными.
-        let is_wall = |tile| {
-            let is_drawn = self.blueprints.standing(tile);
-            (design.structure == Structure::Wall && planned.contains(&tile))
-                || is_drawn.is_some_and(Structure::is_barrier)
-        };
+        // Стены и мосты из плана стыкуются и друг с другом, и с уже построенными.
+        let is_long = matches!(design.structure, Structure::Wall | Structure::Bridge);
+        let is_joined =
+            |tile| (is_long && planned.contains(&tile)) || self.is_blueprint_joined(tile, design);
         let mut objects = Vec::new();
         for &tile in &tiles {
             match self.verdict(tile, design) {
@@ -347,10 +387,10 @@ impl Scene {
                 Verdict::Blocked => objects.push((self.tile_highlight(tile), Mark::Forbidden)),
                 Verdict::Build => {
                     objects.push((self.tile_highlight(tile), Mark::Allowed));
-                    let ground = self.tile_height(tile);
+                    let ground = self.base_height(tile, design);
                     let parts = self
                         .structures
-                        .planned_objects(tile, design, ground, is_wall);
+                        .planned_objects(tile, design, ground, is_joined);
                     objects.extend(parts.into_iter().map(|part| (part, Mark::Allowed)));
                 }
             }
@@ -379,7 +419,7 @@ impl Scene {
             .get(tile.0, tile.1)
             .is_some_and(|tile| tile.kind == TileKind::Rock);
         let lift = if is_rock { 0.6 } else { HIGHLIGHT_LIFT };
-        let height = self.tile_height(tile) + lift;
+        let height = self.surface_height(tile) + lift;
         Object {
             mesh: MeshKind::Plane,
             transform: Mat4::from_translation(center.with_y(height))

@@ -27,12 +27,17 @@ impl Scene {
     /// Можно ли шагнуть из клетки в соседнюю и насколько это медленно.
     pub(super) fn walk_cost(&self, from: TilePos, to: TilePos) -> Option<f32> {
         let ground = self.map.get(to.0, to.1)?;
-        // В брод спускаются по пологому берегу, это не уступ.
+        let has_bridge = |tile| self.structures().bridge(tile).is_some();
+        // В брод спускаются по пологому берегу, это не уступ, а мост с берегом
+        // вровень.
         let level = |tile: TilePos| match self.map.get(tile.0, tile.1)?.kind {
             TileKind::Ford => Some(map::PLAIN_HEIGHT),
+            _ if has_bridge(tile) => Some(map::PLAIN_HEIGHT),
             _ => Some(self.tile_height(tile)),
         };
-        if ground.kind.is_water() || (level(to)? - level(from)?).abs() > MAX_STEP {
+        if (ground.kind.is_water() && !has_bridge(to))
+            || (level(to)? - level(from)?).abs() > MAX_STEP
+        {
             return None;
         }
         let slowness = &self.config.settlers.slowness;
@@ -43,9 +48,11 @@ impl Scene {
             Some(Structure::Wall | Structure::Window | Structure::Torch | Structure::Hearth) => {
                 return None;
             }
-            Some(Structure::Floor | Structure::Roof) | None => {}
+            Some(Structure::Floor | Structure::Bridge | Structure::Roof) | None => {}
         }
-        let ground = if ground.kind == TileKind::Ford {
+        let ground = if has_bridge(to) {
+            1.0
+        } else if ground.kind == TileKind::Ford {
             slowness.ford
         } else if self.work.has_tree(to) {
             slowness.tree
@@ -210,7 +217,7 @@ impl Scene {
         ((FAR - nearest) / (FAR - NEAR)).clamp(0.0, 1.0)
     }
 
-    /// Высота, на которой стоят ступни: земля, пол поверх неё или кровать.
+    /// Высота, на которой стоят ступни: земля, мост, пол или кровать.
     pub(super) fn floor_height(&self, tile: TilePos) -> f32 {
         const FLOOR: f32 = 0.038;
         // Верх тюфяка, как у модели в `assets/blender/structures.py`.
@@ -222,8 +229,31 @@ impl Scene {
         };
         match self.structures().standing(tile) {
             Some(Structure::Bed) => self.tile_height(tile) + BED,
-            _ => self.tile_height(tile) + on_floor,
+            _ => self.surface_height(tile) + on_floor,
         }
+    }
+
+    /// Мост разобрали прямо под ногами: кто оказался в воде, выбирается на
+    /// ближайший берег.
+    pub(super) fn bring_ashore(&mut self) {
+        let mut settlers = std::mem::take(&mut self.settlers);
+        for settler in &mut settlers {
+            let (x, z) = settler.tile();
+            if self.walk_cost((x, z), (x, z)).is_some() {
+                continue;
+            }
+            let land = self.map.land().map(|(x, z, _)| (x as i32, z as i32));
+            let open = land.filter(|&tile| {
+                // На скалу из воды не залезть.
+                let is_low = self.tile_height(tile) <= map::PLAIN_HEIGHT + MAX_STEP;
+                is_low && self.walk_cost(tile, tile).is_some()
+            });
+            let nearest = open.min_by_key(|tile| (tile.0 - x).pow(2) + (tile.1 - z).pow(2));
+            if let Some(tile) = nearest {
+                settler.move_to(tile, self.floor_height(tile));
+            }
+        }
+        self.settlers = settlers;
     }
 
     /// Высаживает первых поселенцев: поближе к середине карты, но не на
@@ -377,6 +407,77 @@ mod tests {
         scene.drop_items((63, 70), crate::world::Item::Logs, 5);
         let pile = scene.piles().iter().next().unwrap().0;
         assert!(!scene.map.get(pile.0, pile.1).unwrap().kind.is_wet());
+    }
+
+    /// Река поперёк карты без единого брода и поселенец на левом берегу.
+    fn scene_with_river() -> Scene {
+        let mut scene = Scene::empty(map::Map::from_fn(|x, _| {
+            let (kind, height) = match x {
+                62..66 => (TileKind::River, 0.0),
+                _ => (TileKind::Grass, 0.3),
+            };
+            map::Tile { kind, height }
+        }));
+        scene.settlers.push(Settler::new("Проба", (60, 60), 0.3));
+        scene.selection = Some(Selection::Settler(SettlerId(0)));
+        scene
+    }
+
+    /// Мост строят с берега, клетка за клеткой, и потом по нему ходят.
+    #[test]
+    fn bridge_is_built_from_the_bank_and_crossed() {
+        for is_stone in [false, true] {
+            let mut scene = scene_with_river();
+            assert_eq!(scene.order_selected((68, 60)), Some(false), "не перейти");
+            let bridge = Plan::build(Structure::Bridge, Area::between((61, 60), (66, 60)));
+            let bridge = if is_stone { bridge.in_stone() } else { bridge };
+            let cost = scene.plan_cost(bridge).unwrap();
+            assert_eq!(scene.execute(bridge), 4, "суша по краям не в счёт");
+            assert_eq!(scene.execute(bridge), 0, "уже задумано");
+            scene.drop_items((57, 60), cost.item, cost.count);
+            for _ in 0..200 * 20 {
+                scene.update_settlers(0.05);
+                let (x, z) = scene.settlers[0].tile();
+                let is_dry = !scene.map.get(x, z).unwrap().kind.is_wet();
+                assert!(is_dry || scene.structures().bridge((x, z)).is_some());
+            }
+            assert_eq!(scene.blueprints().iter().count(), 0, "построен");
+            assert_eq!(scene.order_selected((68, 60)), Some(true));
+            for _ in 0..30 * 20 {
+                scene.update_settlers(0.05);
+                if scene.settlers[0].tile() == (64, 60) {
+                    break;
+                }
+            }
+            assert!(scene.settlers[0].place().y > 0.33, "идёт по настилу");
+            // На мосту ничего не хранят.
+            scene.drop_items((63, 60), crate::world::Item::Logs, 5);
+            assert!(
+                scene
+                    .piles()
+                    .iter()
+                    .all(|(tile, _)| !(62..66).contains(&tile.0))
+            );
+        }
+    }
+
+    /// Если мост разобрать под ногами, никто не останется посреди реки.
+    #[test]
+    fn demolished_bridge_leaves_nobody_in_the_water() {
+        let mut scene = scene_with_river();
+        let area = Area::between((62, 60), (65, 60));
+        scene.build_now(Plan::build(Structure::Bridge, area));
+        assert_eq!(scene.order_selected((63, 60)), Some(true));
+        for _ in 0..20 * 20 {
+            scene.update_settlers(0.05);
+            if scene.settlers[0].tile() == (63, 60) {
+                break;
+            }
+        }
+        assert_eq!(scene.settlers[0].tile(), (63, 60));
+        assert_eq!(scene.execute(Plan::Demolish(area)), 4);
+        assert_eq!(scene.settlers[0].tile(), (61, 60));
+        assert_eq!(scene.order_selected((58, 60)), Some(true));
     }
 
     #[test]

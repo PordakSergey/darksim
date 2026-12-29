@@ -33,6 +33,7 @@ pub fn structure_name(structure: Structure) -> &'static str {
         Structure::Hearth => "очаг",
         Structure::Roof => "крыша",
         Structure::Floor => "пол",
+        Structure::Bridge => "мост",
     }
 }
 

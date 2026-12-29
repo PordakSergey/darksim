@@ -111,8 +111,10 @@ impl Scene {
     fn surface_at(&self, tile: super::TilePos) -> Surface {
         let is_indoors = self.structures().roof(tile).is_some();
         let ground = self.map.get(tile.0, tile.1).map(|tile| tile.kind);
-        match self.structures().floor(tile) {
-            _ if self.is_ford(tile) => Surface::Water,
+        let bridge = self.structures().bridge(tile);
+        let is_ford = ground == Some(super::map::TileKind::Ford);
+        match self.structures().floor(tile).or(bridge) {
+            None if is_ford => Surface::Water,
             _ if !is_indoors && self.snow.cover > 0.5 => Surface::Snow,
             Some(Material::Wood) => Surface::Wood,
             Some(Material::Stone) => Surface::Stone,

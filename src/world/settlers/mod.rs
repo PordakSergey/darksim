@@ -336,6 +336,14 @@ impl Settler {
         self.rest = BREATHER;
     }
 
+    /// Переносит в другую клетку. Всё начатое бросает.
+    pub fn move_to(&mut self, tile: TilePos, height: f32) {
+        self.stop_job();
+        self.is_order = false;
+        self.position = flat(tile_center(tile.0, tile.1));
+        self.height = height;
+    }
+
     /// Можно ли дать ему дело. Прогулку ради дела прервёт, приказ игрока нет.
     pub fn is_ready_for_job(&mut self, dt: f32) -> bool {
         self.job_pause -= dt;

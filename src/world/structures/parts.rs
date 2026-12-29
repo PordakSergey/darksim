@@ -92,6 +92,7 @@ fn mesh_of(structure: Structure, material: Material) -> MeshKind {
         Structure::Bed => (MeshKind::Bed, MeshKind::StoneBed),
         Structure::Hearth => (MeshKind::Hearth, MeshKind::StoneHearth),
         Structure::Floor => (MeshKind::Floor, MeshKind::StoneFloor),
+        Structure::Bridge => (MeshKind::BridgeDeck, MeshKind::StoneBridgeDeck),
         Structure::Roof => (MeshKind::Cube, MeshKind::Cube),
     };
     match material {
@@ -142,7 +143,7 @@ fn floor_under_wall(
     corners.into_iter().filter_map(quarter).collect()
 }
 
-fn part(mesh: MeshKind, position: Vec3, turns: i32) -> Object {
+pub(super) fn part(mesh: MeshKind, position: Vec3, turns: i32) -> Object {
     Object {
         mesh,
         transform: Mat4::from_translation(position)

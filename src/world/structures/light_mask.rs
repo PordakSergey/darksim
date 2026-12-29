@@ -33,6 +33,7 @@ pub fn build(structures: &Structures) -> Vec<u8> {
             | Structure::Bed
             | Structure::Hearth
             | Structure::Floor
+            | Structure::Bridge
             | Structure::Roof => continue,
         };
         // Построек за краем карты не бывает.

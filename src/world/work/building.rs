@@ -2,7 +2,7 @@
 
 use super::{Job, Others, SEARCH_LIMIT};
 use crate::world::{
-    area::TilePos,
+    area::{SIDES, TilePos, offset},
     blueprints::Site,
     items::{Item, Pile},
     map::tile_center,
@@ -22,7 +22,8 @@ impl Scene {
         others: &Others,
     ) -> Option<(Job, Vec<TilePos>)> {
         let needing = |site: &Site| self.site_needs(*site).count > 0;
-        let sites: Vec<Site> = self.blueprints().iter().map(|(site, _)| site).collect();
+        let sites = self.blueprints().iter().map(|(site, _)| site);
+        let sites: Vec<Site> = sites.filter(|&site| self.is_at_hand(site)).collect();
         let (needing, ready): (Vec<Site>, Vec<Site>) = sites.into_iter().partition(needing);
         // Построить там, где кто-то стоит, нельзя: замуруем.
         let ready: Vec<Site> = ready
@@ -53,7 +54,7 @@ impl Scene {
         }
         [Item::Logs, Item::Stone].into_iter().find_map(|item| {
             // Остальные уже несут столько, сколько нужно.
-            if self.missing(item) <= others.carried(item) {
+            if self.missing_at_hand(item) <= others.carried(item) {
                 return None;
             }
             // За материалом идём, только если его есть куда отнести.
@@ -90,7 +91,7 @@ impl Scene {
             // Берёт столько, сколько сам и отнесёт.
             let mut wanted = 0;
             if settler.duties.does(Duty::Build) {
-                wanted += self.missing(item);
+                wanted += self.missing_at_hand(item);
             }
             if item == Item::Logs && settler.duties.does(Duty::Hearth) {
                 wanted += self.missing_firewood();
@@ -147,6 +148,27 @@ impl Scene {
 }
 
 impl Scene {
+    /// Можно ли уже подойти. Мост строят с берега: к середине реки не подойти,
+    /// пока не готово начало, и нести туда материал рано.
+    fn is_at_hand(&self, site: Site) -> bool {
+        self.blueprints().bridge(site.tile).is_none()
+            || SIDES.iter().any(|&side| {
+                let near = offset(site.tile, side);
+                self.walk_cost(near, near).is_some()
+            })
+    }
+
+    /// Сколько материала не хватает там, куда его уже можно отнести.
+    fn missing_at_hand(&self, item: Item) -> u32 {
+        let sites = self.blueprints().iter().map(|(site, _)| site);
+        let needs = sites.filter(|&site| self.is_at_hand(site));
+        let needs = needs.map(|site| self.site_needs(site));
+        needs
+            .filter(|pile| pile.item == item)
+            .map(|pile| pile.count)
+            .sum()
+    }
+
     /// Крыше нужна готовая опора, остальному ничего не нужно.
     fn is_held(&self, site: Site) -> bool {
         !site.is_roof || self.structures().is_roof_supported(site.tile, |_| false)

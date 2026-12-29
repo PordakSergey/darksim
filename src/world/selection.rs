@@ -36,7 +36,7 @@ impl Scene {
                 let is_asleep = settler.sleeping_place().is_some();
                 Some(Ring {
                     // Высота земли, а не ступней: спящий лежит на кровати.
-                    center: settler.place().with_y(self.tile_height(settler.tile())),
+                    center: settler.place().with_y(self.surface_height(settler.tile())),
                     radius: if is_asleep { SLEEPER } else { SETTLER },
                 })
             }

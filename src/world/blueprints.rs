@@ -23,6 +23,7 @@ use crate::config::ConstructionConfig;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct Site {
     pub tile: TilePos,
+    /// Пол или мост.
     pub is_floor: bool,
     #[serde(default)]
     pub is_roof: bool,
@@ -32,7 +33,7 @@ impl Site {
     fn new(tile: TilePos, structure: Structure) -> Self {
         Self {
             tile,
-            is_floor: structure == Structure::Floor,
+            is_floor: structure.is_underfoot(),
             is_roof: structure == Structure::Roof,
         }
     }
@@ -112,7 +113,14 @@ impl Blueprints {
             is_floor: true,
             is_roof: false,
         };
-        self.get(site).map(|blueprint| blueprint.design.material)
+        let floor = self.get(site)?.design;
+        (floor.structure == Structure::Floor).then_some(floor.material)
+    }
+
+    /// Из чего здесь задуман мост.
+    pub fn bridge(&self, tile: TilePos) -> Option<Material> {
+        let bridge = self.get(Site::new(tile, Structure::Bridge))?.design;
+        (bridge.structure == Structure::Bridge).then_some(bridge.material)
     }
 }
 
@@ -191,9 +199,13 @@ impl Scene {
         }
         // Старое разобрали: часть материала возвращается, как при сносе.
         let replaced = if site.is_floor {
-            let material = self.structures.floor(site.tile);
+            let structure = blueprint.design.structure;
+            let material = match structure {
+                Structure::Bridge => self.structures.bridge(site.tile),
+                _ => self.structures.floor(site.tile),
+            };
             material.map(|material| Design {
-                structure: Structure::Floor,
+                structure,
                 material,
             })
         } else {
@@ -236,23 +248,30 @@ impl Scene {
         self.structures_changed();
     }
 
+    /// Стыкуется ли постройка с чертежом в соседней клетке: стена со стеной,
+    /// мост с мостом.
+    pub(super) fn is_blueprint_joined(&self, tile: TilePos, design: Design) -> bool {
+        if design.structure == Structure::Bridge {
+            return self.blueprints.bridge(tile).is_some();
+        }
+        let standing = self.blueprints.standing(tile);
+        standing.is_some_and(Structure::is_barrier)
+    }
+
     /// Призраки чертежей, а у начатых ещё и готовая часть: она растёт из земли.
     pub(super) fn blueprint_objects(&self) -> Vec<(Object, Mark)> {
-        let is_barrier = |tile| {
-            self.blueprints
-                .standing(tile)
-                .is_some_and(Structure::is_barrier)
-        };
         let mut objects = Vec::new();
         for (site, blueprint) in self.blueprints.iter() {
             // Заглядываем в дом: недостроенная крыша тоже не мешает.
             if site.is_roof && self.roof_view.is_open_at(site.tile) {
                 continue;
             }
-            let ground = self.tile_height(site.tile);
-            let parts =
-                self.structures
-                    .planned_objects(site.tile, blueprint.design, ground, is_barrier);
+            let design = blueprint.design;
+            let ground = self.base_height(site.tile, design);
+            let is_joined = |tile| self.is_blueprint_joined(tile, design);
+            let parts = self
+                .structures
+                .planned_objects(site.tile, design, ground, is_joined);
             let done = blueprint.done(&self.config.construction);
             for part in parts {
                 objects.push((part, Mark::Blueprint));
