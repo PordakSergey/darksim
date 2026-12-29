@@ -23,6 +23,7 @@ mod globals;
 mod gpu_timer;
 mod grass;
 mod image;
+mod map_data;
 mod map_texture;
 mod mesh;
 mod model;
@@ -79,13 +80,14 @@ use self::{
 use crate::{
     ui::Ui,
     world::{
-        Camera, MASK_DETAIL, MeshKind, Scene, TilePos, grow_grass, grow_water_plants,
+        Camera, MASK_DETAIL, MeshKind, Scene, TilePos,
         map::{Map, Relief},
     },
 };
 
 pub use globals::MAX_LIGHTS;
 pub use gpu_timer::PASSES;
+pub use map_data::MapData;
 pub use quality::Quality;
 pub use stats::RenderStats;
 
@@ -230,12 +232,13 @@ impl Renderer {
 
     /// Загружает новую карту вместо прежней. Затем нужен и `set_structures`.
     /// Останавливает видеокарту, поэтому не годится для вызова в каждом кадре.
-    pub fn set_map(&mut self, map: &Map) -> Result<()> {
+    pub fn set_map(&mut self, data: MapData) -> Result<()> {
+        let started = Instant::now();
         self.ctx.wait_idle();
         if let Some(mut old) = self.terrain.take() {
             old.destroy(&mut self.ctx);
         }
-        let (pool, side) = (self.command_pool, map.side());
+        let (pool, side) = (self.command_pool, data.side);
         let is_new = self
             .light_mask
             .resize(&mut self.ctx, pool, side * MASK_DETAIL)?;
@@ -244,20 +247,16 @@ impl Renderer {
                 write_masks(&self.ctx, frame, &self.light_mask, &self.cover_mask);
             }
         }
-        let relief = Relief::new(map);
-        let terrain = Terrain::upload(&mut self.ctx, self.command_pool, map, &relief)?;
-        self.terrain = Some(terrain);
-        self.water
-            .set_map(&mut self.ctx, self.command_pool, map, &relief)?;
+        self.terrain = Some(Terrain::upload(&mut self.ctx, pool, &data.chunks)?);
+        self.water.set_map(&mut self.ctx, pool, &data)?;
         if let Some(mut old) = self.grass.take() {
             old.destroy(&mut self.ctx);
         }
-        let mut tufts = grow_grass(map, &relief);
-        tufts.extend(grow_water_plants(map, &relief));
         let density = self.quality.grass;
-        let grass = Grass::upload(&mut self.ctx, self.command_pool, &tufts, density)?;
+        let grass = Grass::upload(&mut self.ctx, pool, &data.tufts, density)?;
         self.grass = Some(grass);
-        self.relief = Some(relief);
+        self.relief = Some(data.relief);
+        log::debug!("Карта отправлена в видеокарту за {:.1?}", started.elapsed());
         Ok(())
     }
 

@@ -8,6 +8,7 @@ mod debug_info;
 mod duty_table;
 mod graphics;
 mod input;
+mod loading;
 mod menu;
 mod roster;
 mod settings;
@@ -34,18 +35,19 @@ use self::{
     build_tool::{BuildTool, Tool},
     debug_info::{DebugInfo, FrameTimes},
     input::Input,
+    loading::Loading,
     menu::{Menu, Outcome},
     settings::Settings,
     speed::Speed,
-    thing_info::{date_text, degrees, material_name, moment_text, weather_name},
+    thing_info::{date_text, degrees, material_name, weather_name},
     title::Title,
     toolbar::{Category, Press, Toolbar, View, capitalized},
 };
 use crate::{
     audio::{Audio, Effect, Volume},
     config::Config,
-    render::Renderer,
-    save::{Moment, Saves, Slot, World},
+    render::{MapData, Renderer},
+    save::{Saves, Slot, World},
     ui::{Anchor, Look, Panel, Rect, Ui, Widget},
     world::{Activity, Camera, Item, MapSize, Promotion, Ray, RoofView, Scene, Settler, Structure},
 };
@@ -88,6 +90,8 @@ pub struct App {
     menu: Option<Menu>,
     /// `Some`, пока открыто главное меню. Тогда открыто и `menu`.
     title: Option<Title>,
+    /// `Some`, пока виден экран загрузки.
+    loading: Option<Loading>,
     frame_times: FrameTimes,
     /// `Some`, пока зажата правая кнопка: насколько мышь ушла от места нажатия.
     right_button: Option<Vec2>,
@@ -137,6 +141,7 @@ impl App {
             settings,
             menu,
             title,
+            loading: None,
             frame_times: FrameTimes::default(),
             right_button: None,
             rotating: false,
@@ -165,7 +170,7 @@ impl App {
             .with_inner_size(LogicalSize::new(1280, 720));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let mut renderer = Renderer::new(window.clone(), settings.vsync)?;
-        renderer.set_map(&scene.map)?;
+        renderer.set_map(MapData::new(&scene.map, &|_| {}))?;
         renderer.set_structures(scene)?;
         Ok(Running {
             window,
@@ -189,7 +194,8 @@ impl App {
 
         let mouse = self.input.take_mouse_delta() * self.settings.mouse_sensitivity;
         let scroll = self.input.take_scroll();
-        if self.menu.is_none() {
+        self.update_loading(dt)?;
+        if self.menu.is_none() && !self.is_loading() {
             self.update_world(mouse, scroll, dt);
         }
         if let Some(title) = &mut self.title {
@@ -208,7 +214,7 @@ impl App {
         }
         let sounds = self.scene.take_sounds();
         // В главном меню море и ветер слышны в полную силу.
-        let is_paused = self.menu.is_some() && self.title.is_none();
+        let is_paused = self.is_loading() || self.menu.is_some() && self.title.is_none();
         let camera = self.title.as_ref().map_or(&self.camera, |t| &t.camera);
         self.audio
             .update(&self.scene, sounds, camera, is_paused, dt);
@@ -233,7 +239,12 @@ impl App {
         if let Some(menu) = &self.menu {
             panels.push(menu.panel(&self.settings));
         }
-        let ui = Ui { widgets, panels };
+        let curtain = self.loading.as_ref().map(Loading::curtain);
+        let ui = Ui {
+            widgets,
+            panels,
+            curtain,
+        };
         if let Some(running) = &mut self.running {
             let dug = self.scene.take_map_changes();
             if !dug.is_empty() {
@@ -321,36 +332,6 @@ impl App {
         .text()
     }
 
-    /// Начинает заново на следующей карте. Прежний мир можно вернуть из меню.
-    fn next_map(&mut self, size: MapSize) -> Result<()> {
-        let kept = self.save(Slot::Previous);
-        let seed = self.seed.wrapping_add(1);
-        log::info!("Карта: seed {seed}, {size:?}");
-        self.enter(new_world(seed, size, self.scene.config.clone()))?;
-        if kept {
-            self.show_notice(vec![
-                "Новый мир. Прежний можно вернуть: Esc, «Вернуть прежний мир»".to_owned(),
-            ]);
-        }
-        Ok(())
-    }
-
-    /// «Новая игра» в главном меню.
-    fn new_game(&mut self, size: MapSize) -> Result<()> {
-        if self.title.as_ref().is_some_and(|title| title.is_played) {
-            return self.next_map(size);
-        }
-        // За меню виден новый остров, в который ещё не играли. Если размер
-        // подходит, в нём и начинаем.
-        if self.scene.map.side() != size.side() {
-            return self.enter(new_world(self.seed, size, self.scene.config.clone()));
-        }
-        self.speed = Speed::default();
-        self.title = None;
-        self.menu = None;
-        Ok(())
-    }
-
     /// Сохраняется и выходит в главное меню.
     fn leave_to_title(&mut self) {
         self.menu = None;
@@ -368,23 +349,6 @@ impl App {
         self.select_tool(None);
         self.title = Some(Title::new(&self.scene, &self.camera, true));
         self.menu = Some(Menu::title(&self.saves));
-    }
-
-    /// Переходит в другой мир.
-    fn enter(&mut self, world: World) -> Result<()> {
-        self.title = None;
-        self.menu = None;
-        self.seed = world.seed;
-        self.scene = world.scene;
-        self.camera = world.camera;
-        self.since_autosave = 0.0;
-        self.speed = Speed::default();
-        self.select_tool(None);
-        if let Some(running) = &mut self.running {
-            running.renderer.set_map(&self.scene.map)?;
-            running.renderer.set_structures(&self.scene)?;
-        }
-        Ok(())
     }
 
     /// Сохраняет мир. Возвращает `false` и показывает почему, если не вышло.
@@ -410,37 +374,6 @@ impl App {
             self.show_notice(vec![format!("Не сохранилось: {error:#}")]);
         }
         result.is_ok()
-    }
-
-    fn load(&mut self, slot: Slot) -> Result<()> {
-        let world = match self.saves.read(slot, self.scene.config.clone()) {
-            Ok(Some(world)) => world,
-            Ok(None) => {
-                self.show_notice(vec!["Такого сохранения нет".to_owned()]);
-                return Ok(());
-            }
-            Err(error) => {
-                log::error!("Не загрузилось: {error:#}");
-                self.show_notice(vec!["Сохранение испорчено или от другой версии".to_owned()]);
-                return Ok(());
-            }
-        };
-        // Чтобы случайная загрузка ничего не стоила, нынешний мир тоже оставляем.
-        // В главном меню за спиной автосохранение: его откладываем, только если
-        // загружают не его само, и не откладываем остров, где ещё не играли.
-        let is_kept = match &self.title {
-            Some(title) => title.is_played && slot != Slot::Auto,
-            None => true,
-        };
-        if is_kept {
-            self.save(Slot::Previous);
-        }
-        self.enter(world)?;
-        self.show_notice(vec![format!(
-            "Загружено: {}",
-            moment_text(Moment::of(&self.scene))
-        )]);
-        Ok(())
     }
 
     /// Включает и выключает вращение камеры мышью: курсор прячется и не покидает окно.
@@ -811,7 +744,7 @@ impl App {
 
     /// Действия по нажатию клавиши. Движение камеры сюда не относится:
     /// для него важно, что клавиша зажата, а не момент нажатия.
-    fn key_pressed(&mut self, event_loop: &ActiveEventLoop, key: KeyCode) {
+    fn key_pressed(&mut self, key: KeyCode) {
         match key {
             // Esc отменяет по шагам: протягивание, инструмент, открытую
             // категорию, и только потом открывает меню.
@@ -832,11 +765,7 @@ impl App {
             }
             KeyCode::F5 => self.reload_config(),
             KeyCode::F6 => self.save_by_hand(),
-            KeyCode::F9 => {
-                if let Err(error) = self.load(Slot::Manual) {
-                    self.fail(event_loop, error);
-                }
-            }
+            KeyCode::F9 => self.load(Slot::Manual),
             KeyCode::F3 => {
                 self.settings.debug_panel = !self.settings.debug_panel;
                 self.settings.save();
@@ -863,9 +792,7 @@ impl App {
             }
             KeyCode::KeyN => {
                 let size = MapSize::of(self.scene.map.side());
-                if let Err(error) = self.next_map(size) {
-                    self.fail(event_loop, error);
-                }
+                self.next_map(size);
             }
             _ => {
                 if self.speed.press_key(key) {
@@ -940,20 +867,14 @@ impl App {
                 self.menu = None;
                 self.save_by_hand();
             }
-            Outcome::NewGame(size) => {
-                if let Err(error) = self.new_game(size) {
-                    self.fail(event_loop, error);
-                }
-            }
+            Outcome::NewGame(size) => self.new_game(size),
             Outcome::Leave => self.leave_to_title(),
             Outcome::Load(slot) => {
                 // Из главного меню уходим, только если загрузилось.
                 if self.title.is_none() {
                     self.menu = None;
                 }
-                if let Err(error) = self.load(slot) {
-                    self.fail(event_loop, error);
-                }
+                self.load(slot);
             }
             Outcome::Quit => event_loop.exit(),
         }
@@ -1100,10 +1021,12 @@ impl ApplicationHandler for App {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     // repeat: система повторяет нажатие, пока клавишу держат.
                     if event.state == ElementState::Pressed && !event.repeat {
-                        if self.menu.is_some() {
+                        if self.is_loading() {
+                            // Мир вот-вот сменится: приказывать некому.
+                        } else if self.menu.is_some() {
                             self.menu_key(event_loop, key);
                         } else {
-                            self.key_pressed(event_loop, key);
+                            self.key_pressed(key);
                         }
                     }
                     self.input
@@ -1124,6 +1047,7 @@ impl ApplicationHandler for App {
                 state,
                 ..
             } => match state {
+                ElementState::Pressed if self.is_loading() => {}
                 ElementState::Pressed if self.menu.is_some() => self.menu_click(event_loop),
                 ElementState::Pressed if !self.rotating => self.left_pressed(),
                 ElementState::Pressed => {}
@@ -1138,7 +1062,7 @@ impl ApplicationHandler for App {
                 state,
                 ..
             } => match state {
-                ElementState::Pressed if self.menu.is_none() => {
+                ElementState::Pressed if self.menu.is_none() && !self.is_loading() => {
                     self.right_button = Some(Vec2::ZERO)
                 }
                 ElementState::Pressed => {}

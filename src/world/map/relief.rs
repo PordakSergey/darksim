@@ -7,7 +7,7 @@
 //! Клетки суши целиком остаются сушей, пляж выступает за них в воду: так
 //! постройки и поселенцы не окажутся в море.
 
-use std::f32::consts::SQRT_2;
+use std::{f32::consts::SQRT_2, num::NonZero, thread};
 
 use fastnoise_lite::{FastNoiseLite, NoiseType};
 use glam::{Vec2, Vec3};
@@ -102,6 +102,28 @@ pub struct Relief {
     rocks: RockShape,
 }
 
+/// Считает `make` для каждого номера и возвращает ответы по порядку. Большую
+/// работу делит между ядрами: на целой карте точек больше миллиона.
+fn in_parallel<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    /// Меньше этого делить невыгодно: запуск потока дороже самой работы.
+    const SHARE: usize = 20_000;
+    let cores = thread::available_parallelism().map_or(1, NonZero::get);
+    let share = count.div_ceil(cores).max(SHARE);
+    if count <= share {
+        return (0..count).map(make).collect();
+    }
+    let make = &make;
+    thread::scope(|scope| {
+        let work = |start: usize| {
+            let numbers = start..(start + share).min(count);
+            scope.spawn(move || numbers.map(make).collect::<Vec<T>>())
+        };
+        let threads: Vec<_> = (0..count).step_by(share).map(work).collect();
+        let answers = threads.into_iter().map(|thread| thread.join().unwrap());
+        answers.flatten().collect()
+    })
+}
+
 impl Relief {
     pub fn new(map: &Map) -> Self {
         Self::compute(map, Window::all(map.side() * DETAIL + 1))
@@ -157,10 +179,12 @@ impl Relief {
             })
             .collect();
         let bulk = blur(&blur(&rock_bulk(map, window)));
-        let mut offsets = Vec::with_capacity(exact.len());
-        let mut heights = Vec::with_capacity(exact.len());
-        let mut colors = Vec::with_capacity(exact.len());
-        for (index, (x, z)) in window.points().enumerate() {
+        // Высота, сдвиг и цвет одной точки. От соседних точек уже не зависят.
+        let compute_point = |index: usize| {
+            let (x, z) = (
+                window.x + index % window.width,
+                window.z + index / window.width,
+            );
             let (smooth, exact) = (distance[index], exact[index]);
             // Размытие немного опускает и саму сушу. Там ослабляем его, иначе
             // островок в одну клетку ушёл бы под воду.
@@ -178,15 +202,22 @@ impl Relief {
             let height = height + (FORD_HEIGHT - height) * ford;
             let inside = inside_rock[index];
             let height = height + rocks.height(place, inside, bulk[index]);
-            heights.push(height);
-            offsets.push(rocks.jitter(place, inside));
+            let offset = rocks.jitter(place, inside);
 
             // Границу песка и травы тоже делаем неровной.
             let warp = Vec2::new(noise(place + 200.0, 0.8), noise(place + 300.0, 0.8)) * 0.35;
             let grain = 1.0 + 0.05 * noise(place, 3.0) + 0.06 * noise(place, 0.12);
             let shore = TileKind::Sand.color().lerp(MUD, water.inland);
             let ground = ground_color(map, place + warp, shore) * near_rock(map, place);
-            colors.push(ground * grain * wetness(height));
+            (height, offset, ground * grain * wetness(height))
+        };
+        let mut heights = Vec::with_capacity(exact.len());
+        let mut offsets = Vec::with_capacity(exact.len());
+        let mut colors = Vec::with_capacity(exact.len());
+        for (height, offset, color) in in_parallel(exact.len(), compute_point) {
+            heights.push(height);
+            offsets.push(offset);
+            colors.push(color);
         }
         Self {
             points: window.width,
@@ -514,6 +545,13 @@ mod tests {
             } else if x.min(z) > 3 && x.max(z) < MAP_SIZE - 4 {
                 assert!(highest.abs() < 0.01, "{x} {z}: {highest}");
             }
+        }
+    }
+
+    #[test]
+    fn parallel_answers_keep_their_order() {
+        for count in [0, 7, 20_001, 123_457] {
+            assert!(in_parallel(count, |number| number).into_iter().eq(0..count));
         }
     }
 }

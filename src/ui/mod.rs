@@ -1,7 +1,11 @@
 //! Текстовые панели интерфейса: что написано и где стоит.
 //! Ничего не знает о Vulkan: рисует их `render/text`.
 
+mod curtain;
+
 use glam::Vec2;
+
+pub use curtain::Curtain;
 
 /// Отступ панели от края окна и поля вокруг текста, в долях высоты строки.
 const MARGIN: f32 = 0.5;
@@ -72,6 +76,8 @@ impl Widget {
 pub struct Ui {
     pub widgets: Vec<Widget>,
     pub panels: Vec<Panel>,
+    /// Экран загрузки поверх всего остального.
+    pub curtain: Option<Curtain>,
 }
 
 /// Прямоугольник в пикселях, y растёт вниз.

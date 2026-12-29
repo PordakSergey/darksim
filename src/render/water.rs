@@ -12,10 +12,11 @@ use super::{
     descriptors::{self, TEXTURE},
     geometry::VertexInput,
     image::HDR_FORMAT,
+    map_data::MapData,
     map_texture::MapTexture,
     pipeline::{Blend, Pipeline, PipelineDesc},
 };
-use crate::world::map::{Map, Relief, WaterInfo, shore_distance};
+use crate::world::map::WaterInfo;
 
 const VERTEX_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/water.vert.spv"));
 const FRAGMENT_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/water.frag.spv"));
@@ -82,16 +83,14 @@ impl Water {
         &mut self,
         ctx: &mut Context,
         pool: vk::CommandPool,
-        map: &Map,
-        relief: &Relief,
+        data: &MapData,
     ) -> Result<()> {
-        let is_new = self.shore.resize(ctx, pool, relief.steps())?;
-        if self.kinds.resize(ctx, pool, map.side())? || is_new {
+        let is_new = self.shore.resize(ctx, pool, data.relief.steps())?;
+        if self.kinds.resize(ctx, pool, data.side)? || is_new {
             self.write_textures(ctx);
         }
-        let kinds: Vec<u8> = map.waters().info().iter().flat_map(pack).collect();
-        self.kinds.write(ctx, pool, &kinds)?;
-        self.shore.write(ctx, pool, &shore_distance(relief))
+        self.kinds.write(ctx, pool, &data.water_kinds)?;
+        self.shore.write(ctx, pool, &data.shore)
     }
 
     /// Подключает картинку с отражением. Она меняется при каждом ресайзе.
@@ -122,7 +121,7 @@ impl Water {
 
 /// Пиксель картинки: течение (от -1 до 1 в одном байте), озеро, брод.
 /// Распаковывает `shaders/water.frag`.
-fn pack(water: &WaterInfo) -> [u8; 4] {
+pub fn pack(water: &WaterInfo) -> [u8; 4] {
     let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     let signed = |value: f32| byte(value * 0.5 + 0.5);
     [

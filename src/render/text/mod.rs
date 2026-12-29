@@ -15,7 +15,7 @@ use super::{
     pipeline::{Blend, Pipeline, PipelineDesc},
     upload::write_image,
 };
-use crate::ui::{Look, Panel, Rect, Tone, Ui, Widget};
+use crate::ui::{Curtain, Look, Panel, Rect, Tone, Ui, Widget};
 use atlas::Atlas;
 
 const VERTEX_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/text.vert.spv"));
@@ -29,6 +29,9 @@ const BACKGROUND: [f32; 4] = [0.006, 0.007, 0.010, 0.72];
 const DIM: [f32; 4] = [0.0, 0.0, 0.0, 0.55];
 /// Полоса под выбранной строкой.
 const SELECTION: [f32; 4] = [0.30, 0.13, 0.02, 0.85];
+/// Экран загрузки: почти чёрный, холодный.
+const CURTAIN: [f32; 4] = [0.004, 0.005, 0.007, 1.0];
+const BAR: [f32; 4] = [0.45, 0.17, 0.03, 1.0];
 const BUTTON: [f32; 4] = [0.018, 0.016, 0.015, 0.92];
 const BUTTON_HOVERED: [f32; 4] = [0.060, 0.045, 0.032, 0.95];
 const BUTTON_BORDER: [f32; 4] = [0.085, 0.066, 0.050, 0.95];
@@ -124,7 +127,9 @@ impl TextPass {
         let widgets = widgets.flat_map(|widget| layout_widget(&self.atlas, widget));
         let panels = ui.panels.iter();
         let panels = panels.flat_map(|panel| layout_panel(&self.atlas, panel, screen));
-        widgets.chain(panels).collect()
+        let curtain = ui.curtain.iter();
+        let curtain = curtain.flat_map(|curtain| layout_curtain(&self.atlas, curtain, screen));
+        widgets.chain(panels).chain(curtain).collect()
     }
 
     /// Рисует буквы из буфера. Картинка должна быть в состоянии `State::COLOR`.
@@ -274,6 +279,38 @@ fn layout_panel(atlas: &Atlas, panel: &Panel, screen: Vec2) -> Vec<Glyph> {
         let start = panel.text_start(index, cell, screen);
         glyphs.extend(write_line(atlas, &line.text, start, text_color(line.tone)));
     }
+    glyphs
+}
+
+fn layout_curtain(atlas: &Atlas, curtain: &Curtain, screen: Vec2) -> Vec<Glyph> {
+    let cell = cell(atlas);
+    let whole = Rect {
+        min: Vec2::ZERO,
+        size: screen,
+    };
+    let bar = curtain.bar(cell, screen);
+    let edge = (cell.y / 14.0).round().max(1.0);
+    let frame = Rect {
+        min: bar.min - edge,
+        size: bar.size + 2.0 * edge,
+    };
+    let mut glyphs = vec![
+        fill(atlas, frame, BUTTON_BORDER),
+        fill(atlas, bar, BUTTON),
+        fill(atlas, curtain.filled(cell, screen), BAR),
+    ];
+    let [title, step] = curtain.text_starts(cell, screen);
+    let title_color = text_color(Tone::Title);
+    glyphs.extend(write_line(atlas, &curtain.title, title, title_color));
+    let step_color = text_color(Tone::Normal);
+    glyphs.extend(write_line(atlas, &curtain.step, step, step_color));
+    // Надписи появляются последними, иначе наложились бы на меню под экраном.
+    for glyph in &mut glyphs {
+        glyph.color[3] *= (curtain.opacity * 3.0 - 2.0).max(0.0);
+    }
+    let [red, green, blue, _] = CURTAIN;
+    let background = [red, green, blue, curtain.opacity];
+    glyphs.insert(0, fill(atlas, whole, background));
     glyphs
 }
 

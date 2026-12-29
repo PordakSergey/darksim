@@ -9,7 +9,7 @@ use std::{
     env,
     ffi::OsStr,
     fs,
-    io::{BufRead, BufReader, ErrorKind},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::Arc,
     thread::{self, JoinHandle},
@@ -159,12 +159,16 @@ impl Saves {
 
     /// Читает мир. `Ok(None)`, если такого сохранения нет.
     pub fn read(&mut self, slot: Slot, config: Arc<Config>) -> Result<Option<World>> {
+        let path = self.locate(slot)?;
+        path.map(|path| read_file(&path, config)).transpose()
+    }
+
+    /// Где лежит сохранение. `None`, если его нет. Сначала дожидается конца
+    /// записи, поэтому файл уже можно читать, хоть и в другом потоке.
+    pub fn locate(&mut self, slot: Slot) -> Result<Option<PathBuf>> {
         self.finish()?;
-        match fs::read_to_string(self.path(slot)?) {
-            Ok(text) => from_text(&text, config).map(Some),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        let path = self.path(slot)?;
+        Ok(path.try_exists()?.then_some(path))
     }
 
     /// Когда сделано сохранение. `None`, если его нет или оно не читается.
@@ -185,6 +189,11 @@ impl Saves {
         fs::rename(&path, &aside)?;
         Ok(aside)
     }
+}
+
+/// Читает мир из файла, который нашёл `Saves::locate`.
+pub fn read_file(path: &Path, config: Arc<Config>) -> Result<World> {
+    from_text(&fs::read_to_string(path)?, config)
 }
 
 fn broken_name(path: &Path, number: u32) -> PathBuf {

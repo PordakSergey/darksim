@@ -45,14 +45,10 @@ pub struct Terrain {
 }
 
 impl Terrain {
-    pub fn upload(
-        ctx: &mut Context,
-        pool: vk::CommandPool,
-        map: &Map,
-        relief: &Relief,
-    ) -> Result<Self> {
-        let chunks = (0..chunks_along(map.side()).pow(2))
-            .map(|index| upload_chunk(ctx, pool, map, relief, index))
+    pub fn upload(ctx: &mut Context, pool: vk::CommandPool, chunks: &[MeshData]) -> Result<Self> {
+        let chunks = chunks
+            .iter()
+            .map(|chunk| upload_chunk(ctx, pool, chunk))
             .collect::<Result<_>>()?;
         let instance = [Instance::solid(Mat4::IDENTITY, Vec3::ONE, Surface::Ground)];
         let usage = vk::BufferUsageFlags::VERTEX_BUFFER;
@@ -73,7 +69,7 @@ impl Terrain {
         tiles: &[TilePos],
     ) -> Result<()> {
         for index in changed_chunks(tiles, map.side()) {
-            let fresh = upload_chunk(ctx, pool, map, relief, index)?;
+            let fresh = upload_chunk(ctx, pool, &build_chunk(map, relief, index))?;
             if let Some(mut old) = std::mem::replace(&mut self.chunks[index], fresh) {
                 old.destroy(ctx);
             }
@@ -93,20 +89,27 @@ impl Terrain {
     }
 }
 
+/// Сколько кусков в карте с такой стороной.
+pub fn chunk_count(map_side: usize) -> usize {
+    chunks_along(map_side).pow(2)
+}
+
+/// Считает один кусок. Видеокарта для этого не нужна.
+pub fn build_chunk(map: &Map, relief: &Relief, index: usize) -> MeshData {
+    let row = chunks_along(map.side());
+    let (x, z) = (index % row * CHUNK, index / row * CHUNK);
+    build_mesh(map, relief, x..x + CHUNK, z..z + CHUNK)
+}
+
 fn upload_chunk(
     ctx: &mut Context,
     pool: vk::CommandPool,
-    map: &Map,
-    relief: &Relief,
-    index: usize,
+    mesh: &MeshData,
 ) -> Result<Option<GpuMesh>> {
-    let row = chunks_along(map.side());
-    let (x, z) = (index % row * CHUNK, index / row * CHUNK);
-    let mesh = build_mesh(map, relief, x..x + CHUNK, z..z + CHUNK);
     if mesh.indices.is_empty() {
         return Ok(None);
     }
-    GpuMesh::upload(ctx, pool, &mesh).map(Some)
+    GpuMesh::upload(ctx, pool, mesh).map(Some)
 }
 
 /// Номера кусков, до которых дотянулись изменения рельефа.
