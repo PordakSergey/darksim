@@ -20,7 +20,7 @@ use super::{
 };
 use crate::world::{
     TilePos,
-    map::{CHANGE_RADIUS, DETAIL, Map, Relief, TileKind},
+    map::{CHANGE_RADIUS, DETAIL, Map, Ore, Relief, TileKind},
     random,
 };
 
@@ -28,6 +28,13 @@ use crate::world::{
 const HIDDEN_DEPTH: f32 = -0.12;
 /// Сколько камней пытаемся положить у подножия на каждую клетку скалы.
 const STONES_PER_TILE: u32 = 7;
+/// Какая часть граней скалы с рудой покрашена в её цвет.
+const ORE_SHARE: f32 = 0.38;
+/// Ниже этого руды не видно: там подножие скалы, похожее на землю.
+const ORE_FROM: f32 = 0.45;
+/// Пометка в `Vertex::leaf`, её читает `shaders/scene.frag`.
+const SHOWS_THROUGH_SNOW: f32 = -1.0;
+const NUGGETS_PER_TILE: u32 = 6;
 
 /// Сторона куска в клетках.
 const CHUNK: usize = 16;
@@ -134,7 +141,7 @@ fn build_mesh(map: &Map, relief: &Relief, xs: Range<usize>, zs: Range<usize>) ->
     let inside = |&(x, z, _): &(usize, usize, _)| xs.contains(&x) && zs.contains(&z);
     for (x, z, tile) in map.tiles().filter(inside) {
         if tile.kind == TileKind::Rock {
-            add_rock(&mut mesh, relief, x, z);
+            add_rock(&mut mesh, relief, x, z, map.ore((x as i32, z as i32)));
             continue;
         }
         add_river_stones(&mut mesh, relief, tile.kind, x, z);
@@ -197,21 +204,33 @@ fn add_ground(
 }
 
 /// Клетка скалы: гранёная поверхность и камни у подножия.
-fn add_rock(mesh: &mut MeshData, relief: &Relief, x: usize, z: usize) {
+fn add_rock(mesh: &mut MeshData, relief: &Relief, x: usize, z: usize, ore: Option<Ore>) {
     for dz in 0..DETAIL {
         for dx in 0..DETAIL {
             let corners = corners((x * DETAIL + dx, z * DETAIL + dz), 1);
             let [a, b, c, d] = corners.map(|(x, z)| relief.position(x, z));
             let ground = corners.map(|(x, z)| relief.color(x, z));
-            let ground = Some(ground.iter().sum::<Vec3>() / 4.0);
+            let ground = ground.iter().sum::<Vec3>() / 4.0;
+            // Жила проступает отдельными гранями.
+            let paint = |points: [Vec3; 3], salt: u32| {
+                let chance = |salt| random(31, x * DETAIL + dx, z * DETAIL + dz, salt);
+                let height = points.iter().map(|point| point.y).sum::<f32>() / 3.0;
+                match ore {
+                    Some(ore) if height > ORE_FROM && chance(salt) < ORE_SHARE => {
+                        Paint::Ore(ore.color() * (0.65 + 0.5 * chance(salt + 2)))
+                    }
+                    _ => Paint::Slope(ground),
+                }
+            };
+            let mut add = |points, salt| add_facet(mesh, relief, points, paint(points, salt));
             // Режем квадрат по той диагонали, что короче: грани выходят
             // крупнее и естественнее.
             if a.distance_squared(c) < b.distance_squared(d) {
-                add_facet(mesh, relief, [a, b, c], ground);
-                add_facet(mesh, relief, [a, c, d], ground);
+                add([a, b, c], 0);
+                add([a, c, d], 1);
             } else {
-                add_facet(mesh, relief, [a, b, d], ground);
-                add_facet(mesh, relief, [b, c, d], ground);
+                add([a, b, d], 0);
+                add([b, c, d], 1);
             }
         }
     }
@@ -227,7 +246,28 @@ fn add_rock(mesh: &mut MeshData, relief: &Relief, x: usize, z: usize) {
         let is_foot = center.y > 0.2 && center.y < 0.36;
         if is_foot && chance(2) < 0.7 {
             let size = 0.05 + 0.13 * chance(3) * chance(4);
-            add_stone(mesh, relief, center, size, |salt| chance(5 + salt % 5));
+            add_stone(mesh, relief, center, size, Paint::Stone, |salt| {
+                chance(5 + salt % 5)
+            });
+        }
+    }
+    if let Some(ore) = ore {
+        add_nuggets(mesh, relief, ore, x, z);
+    }
+}
+
+/// Куски руды торчат из скалы: так её видно и сбоку, и из-под снега.
+fn add_nuggets(mesh: &mut MeshData, relief: &Relief, ore: Ore, x: usize, z: usize) {
+    for number in 0..NUGGETS_PER_TILE {
+        let chance = |salt| random(33, x, z, number * 20 + salt);
+        // Не у края клетки: кусок не должен висеть над соседней, выкопанной.
+        let steps = |value: f32| 1 + (value * (DETAIL - 1) as f32) as usize;
+        let place = (x * DETAIL + steps(chance(0)), z * DETAIL + steps(chance(1)));
+        let center = relief.position(place.0, place.1);
+        if center.y > ORE_FROM {
+            let size = 0.09 + 0.09 * chance(2);
+            let paint = Paint::Ore(ore.color() * (0.8 + 0.5 * chance(3)));
+            add_stone(mesh, relief, center, size, paint, |salt| chance(5 + salt));
         }
     }
 }
@@ -248,22 +288,42 @@ fn add_river_stones(mesh: &mut MeshData, relief: &Relief, kind: TileKind, x: usi
         let place = (x * DETAIL + steps(chance(0)), z * DETAIL + steps(chance(1)));
         let center = relief.position(place.0, place.1).with_y(-0.05);
         let size = size * (0.6 + 0.6 * chance(3));
-        add_stone(mesh, relief, center, size, |salt| chance(5 + salt % 5));
+        add_stone(mesh, relief, center, size, Paint::Stone, |salt| {
+            chance(5 + salt % 5)
+        });
     }
 }
 
-/// Треугольник со своей нормалью и своим цветом. `ground`: см. `RockShape::color`.
-fn add_facet(mesh: &mut MeshData, relief: &Relief, points: [Vec3; 3], ground: Option<Vec3>) {
+/// Чем покрашена грань.
+#[derive(Clone, Copy)]
+enum Paint {
+    /// Склон скалы, у подножия он переходит в землю такого цвета.
+    Slope(Vec3),
+    /// Отдельный камень.
+    Stone,
+    Ore(Vec3),
+}
+
+/// Треугольник со своей нормалью и своим цветом.
+fn add_facet(mesh: &mut MeshData, relief: &Relief, points: [Vec3; 3], paint: Paint) {
     let [a, b, c] = points;
     let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
-    let color = relief.rock_color((a + b + c) / 3.0, normal, ground);
+    let center = (a + b + c) / 3.0;
+    let color = match paint {
+        Paint::Slope(ground) => relief.rock_color(center, normal, Some(ground)),
+        Paint::Stone => relief.rock_color(center, normal, None),
+        Paint::Ore(color) => color,
+    };
+    // Сквозь снег руда проступает: иначе зимой её было бы не найти.
+    let is_ore = matches!(paint, Paint::Ore(_));
+    let leaf = [0.0, 0.0, if is_ore { SHOWS_THROUGH_SNOW } else { 0.0 }];
     let first = mesh.vertices.len() as u32;
     for point in points {
         mesh.vertices.push(Vertex {
             position: point.to_array(),
             normal: normal.to_array(),
             color: color.extend(0.0).to_array(),
-            leaf: [0.0; 3],
+            leaf,
         });
     }
     mesh.indices.extend([first, first + 1, first + 2]);
@@ -275,6 +335,7 @@ fn add_stone(
     relief: &Relief,
     center: Vec3,
     size: f32,
+    paint: Paint,
     chance: impl Fn(u32) -> f32,
 ) {
     let stretch = |salt| size * (0.75 + 0.7 * chance(salt));
@@ -290,9 +351,9 @@ fn add_stone(
     for i in 0..5 {
         let (a, b) = (ring[i], ring[(i + 1) % 5]);
         let down = Vec3::NEG_Y * size;
-        add_facet(mesh, relief, [a, b, top], None);
-        add_facet(mesh, relief, [a + down, b + down, b], None);
-        add_facet(mesh, relief, [a + down, b, a], None);
+        add_facet(mesh, relief, [a, b, top], paint);
+        add_facet(mesh, relief, [a + down, b + down, b], paint);
+        add_facet(mesh, relief, [a + down, b, a], paint);
     }
 }
 

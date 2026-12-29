@@ -21,7 +21,7 @@ pub struct Vertex {
     /// -1 светится в темноте (окна).
     pub color: [f32; 4],
     /// Листва: место на карточке и что на ней вырезать (`model::leaf_shape`).
-    /// У всего остального нули.
+    /// У всего остального нули, а у руды в скалах -1 в конце (`terrain.rs`).
     pub leaf: [f32; 3],
 }
 
@@ -102,6 +102,11 @@ impl MeshData {
             MeshKind::CropLeaves => model::load(model::CROP_LEAVES),
             MeshKind::CropRoots => model::load(model::CROP_ROOTS),
             MeshKind::StonePile => model::load(model::STONE_PILE),
+            MeshKind::CoalPile => model::load(model::COAL_PILE),
+            MeshKind::IronPile => model::load(model::IRON_PILE),
+            MeshKind::CopperPile => model::load(model::COPPER_PILE),
+            MeshKind::SilverPile => model::load(model::SILVER_PILE),
+            MeshKind::GoldPile => model::load(model::GOLD_PILE),
         }
     }
 

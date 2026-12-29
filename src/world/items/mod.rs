@@ -1,4 +1,4 @@
-//! Предметы, которые лежат на земле кучами: брёвна, камень и еда.
+//! Предметы, которые лежат на земле кучами: брёвна, камень, руда и еда.
 
 mod stockpile;
 
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     area::{SIDES, TilePos, offset},
-    map::tile_center,
+    map::{Ore, tile_center},
     random::random,
     scene::{MeshKind, Object, Scene},
 };
@@ -31,15 +31,21 @@ pub enum Item {
     Fish,
     /// Колотый камень из скалы.
     Stone,
+    Ore(Ore),
 }
 
 impl Item {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 10] = [
         Self::Logs,
         Self::Stone,
         Self::Berries,
         Self::Turnips,
         Self::Fish,
+        Self::Ore(Ore::Coal),
+        Self::Ore(Ore::Iron),
+        Self::Ore(Ore::Copper),
+        Self::Ore(Ore::Silver),
+        Self::Ore(Ore::Gold),
     ];
 
     /// Сколько сытости даёт одна штука, в процентах. `None`, если это не еда.
@@ -48,7 +54,7 @@ impl Item {
             Self::Berries => Some(config.hunger.berries.food_percent),
             Self::Turnips => Some(config.farming.food_percent),
             Self::Fish => Some(config.fishing.food_percent),
-            Self::Logs | Self::Stone => None,
+            Self::Logs | Self::Stone | Self::Ore(_) => None,
         }
     }
 
@@ -59,6 +65,11 @@ impl Item {
             Self::Turnips => MeshKind::TurnipCrate,
             Self::Fish => MeshKind::FishTray,
             Self::Stone => MeshKind::StonePile,
+            Self::Ore(Ore::Coal) => MeshKind::CoalPile,
+            Self::Ore(Ore::Iron) => MeshKind::IronPile,
+            Self::Ore(Ore::Copper) => MeshKind::CopperPile,
+            Self::Ore(Ore::Silver) => MeshKind::SilverPile,
+            Self::Ore(Ore::Gold) => MeshKind::GoldPile,
         }
     }
 }
@@ -133,7 +144,7 @@ impl Scene {
     }
 
     /// Кладёт предметы в клетку или в ближайшую, где есть место.
-    pub(super) fn drop_items(&mut self, tile: TilePos, item: Item, count: u32) {
+    pub fn drop_items(&mut self, tile: TilePos, item: Item, count: u32) {
         if count == 0 {
             return;
         }

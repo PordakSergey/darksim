@@ -40,7 +40,7 @@ pub use fires::Fire;
 pub use grass::{Tuft, grow as grow_grass};
 pub use items::{Item, Pile};
 pub use light::Light;
-pub use map::MapSize;
+pub use map::{MapSize, Ore};
 pub use needs::Needs;
 pub use picking::Ray;
 pub use random::random;

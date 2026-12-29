@@ -2,25 +2,24 @@
 
 use glam::Vec2;
 
-use super::activity_name;
+use super::{activity_name, stock};
 use crate::{
     config::Config,
     ui::{Look, Rect, Widget},
-    world::{Item, Needs, Scene, SettlerId},
+    world::{Needs, Scene, SettlerId},
 };
 
 /// Сколько букв помещается в строке: самое длинное имя и самое длинное занятие.
 const LETTERS: usize = 30;
-/// Сколько строк сверху занимает панель запасов: дата, по строке на предмет и
-/// отступы.
-const TOP: f32 = Item::ALL.len() as f32 + 3.0;
+/// Строки панели запасов, кроме самих запасов: дата и отступы.
+const ABOVE: f32 = 3.0;
 
-/// Строка поселенца с номером `index`.
-fn place(index: usize, cell: Vec2, screen: Vec2) -> Rect {
+/// Строка поселенца с номером `index`. `stock`: сколько строк занимают запасы.
+fn place(index: usize, stock: usize, cell: Vec2, screen: Vec2) -> Rect {
     let size = (Vec2::new(LETTERS as f32 + 2.0, 1.4) * cell).round();
     let edge = (cell.y * 0.5).round();
     let gap = (cell.y * 0.15).round();
-    let top = TOP * cell.y + index as f32 * (size.y + gap);
+    let top = (stock as f32 + ABOVE) * cell.y + index as f32 * (size.y + gap);
     Rect {
         min: Vec2::new((screen.x - size.x - edge).max(0.0), top).round(),
         size,
@@ -28,13 +27,15 @@ fn place(index: usize, cell: Vec2, screen: Vec2) -> Rect {
 }
 
 pub fn press_at(scene: &Scene, point: Vec2, cell: Vec2, screen: Vec2) -> Option<SettlerId> {
+    let stock = stock::rows(scene);
     (0..scene.settlers.len())
-        .find(|&index| place(index, cell, screen).contains(point))
+        .find(|&index| place(index, stock, cell, screen).contains(point))
         .map(SettlerId)
 }
 
 pub fn widgets(scene: &Scene, cursor: Option<Vec2>, cell: Vec2, screen: Vec2) -> Vec<Widget> {
     let hovered = cursor.and_then(|cursor| press_at(scene, cursor, cell, screen));
+    let stock = stock::rows(scene);
     let settlers = scene.settlers.iter().enumerate();
     settlers
         .map(|(index, settler)| {
@@ -49,7 +50,7 @@ pub fn widgets(scene: &Scene, cursor: Option<Vec2>, cell: Vec2, screen: Vec2) ->
             let state =
                 trouble(needs, &scene.config).unwrap_or_else(|| activity_name(settler.activity()));
             Widget {
-                rect: place(index, cell, screen),
+                rect: place(index, stock, cell, screen),
                 hotkey: String::new(),
                 // Дополняем пробелами: надпись стоит посередине, а строкам
                 // списка нужно начинаться друг под другом.

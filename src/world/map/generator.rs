@@ -4,7 +4,7 @@
 //! точек числа близкие. Поэтому получаются плавные холмы, а не рябь.
 //! Берём два независимых шума, высоту и влажность, и по ним решаем,
 //! что на клетке: вода, песок, трава, лес или скала. Озёра и реки добавляет
-//! `rivers.rs`.
+//! `rivers.rs`, руду `ores.rs`.
 
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::Vec2;
@@ -48,7 +48,9 @@ pub fn generate(seed: i32, size: MapSize) -> Map {
         land.push(plain(growth(moisture)));
     }
     shape_waters(grid, &mut tiles, seed, &moisture_noise, &land);
-    Map::from_tiles(tiles)
+    let mut map = Map::from_tiles(tiles);
+    map.place_ores(seed);
+    map
 }
 
 /// Лес там, где влажно, а где суше, трава.
@@ -145,7 +147,14 @@ mod tests {
             let size = MapSize::ALL[number / COLUMNS];
             let map = generate((number % COLUMNS) as i32 + 1, size);
             for (x, z, tile) in map.tiles() {
+                let ore = map.ore((x as i32, z as i32));
                 let color = match tile.kind {
+                    // Ярче, чем в игре: на мелкой карте иначе не разглядеть.
+                    TileKind::Rock if ore.is_some() => ore
+                        .unwrap()
+                        .color()
+                        .to_array()
+                        .map(|c| (c.powf(0.4) * 330.0) as u8),
                     TileKind::Water if map.waters().is_sea(x as i32, z as i32) => [25, 50, 80],
                     TileKind::Water => [60, 130, 150],
                     TileKind::River => [90, 170, 220],

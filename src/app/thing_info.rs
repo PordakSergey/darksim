@@ -1,10 +1,11 @@
-//! Панель выбранного дерева, куста или кучи предметов.
+//! Панель выбранного дерева, куста, руды или кучи предметов.
 
 use crate::{
     save::Moment,
     ui::{Anchor, Line, Panel, Tone},
     world::{
-        Conditions, Crop, Date, Item, MeshKind, Room, Scene, Season, Selection, Structure, TilePos,
+        Conditions, Crop, Date, Item, MeshKind, Ore, Room, Scene, Season, Selection, Structure,
+        TilePos,
     },
 };
 
@@ -15,13 +16,22 @@ pub fn item_name(item: Item) -> &'static str {
         Item::Turnips => "репа",
         Item::Fish => "рыба",
         Item::Stone => "камень",
+        Item::Ore(Ore::Coal) => "уголь",
+        Item::Ore(Ore::Iron) => "железная руда",
+        Item::Ore(Ore::Copper) => "медная руда",
+        Item::Ore(Ore::Silver) => "серебряная руда",
+        Item::Ore(Ore::Gold) => "золотая руда",
     }
 }
 
-/// Как материал называется в ценах.
+/// Как материал называется в ценах и запасах, где места мало.
 pub fn material_name(item: Item) -> &'static str {
     match item {
         Item::Logs => "древесина",
+        Item::Ore(Ore::Iron) => "железо",
+        Item::Ore(Ore::Copper) => "медь",
+        Item::Ore(Ore::Silver) => "серебро",
+        Item::Ore(Ore::Gold) => "золото",
         other => item_name(other),
     }
 }
@@ -89,6 +99,16 @@ pub fn describe(scene: &Scene) -> Option<(&'static str, Vec<String>)> {
                 lines.push("Велено срубить".to_owned());
             }
             Some((name, lines))
+        }
+        Selection::Tile(tile) if let Some(ore) = scene.map.ore(tile) => {
+            let pieces = scene.config.work.ore(ore).pieces;
+            let mut lines = vec![format!("В этой клетке: {pieces}")];
+            lines.push(if scene.is_rock_marked(tile) {
+                "Велено копать".to_owned()
+            } else {
+                "Чтобы добыть: «Приказы», «копать»".to_owned()
+            });
+            Some((item_name(Item::Ore(ore)), lines))
         }
         Selection::Tile(tile) => {
             let is_hearth = scene.structures().standing(tile) == Some(Structure::Hearth);

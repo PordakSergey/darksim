@@ -2,6 +2,7 @@
 
 mod generator;
 mod grid;
+mod ores;
 mod relief;
 mod rivers;
 mod rocks;
@@ -9,7 +10,7 @@ mod shore;
 mod size;
 mod waters;
 
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 use glam::{Vec2, Vec3};
 
@@ -22,6 +23,7 @@ use super::{
 
 pub use generator::generate;
 pub use grid::Grid;
+pub use ores::Ore;
 pub use relief::{CHANGE_RADIUS, DETAIL, Relief};
 pub use shore::shore_distance;
 pub use size::MapSize;
@@ -101,17 +103,25 @@ pub struct Map {
     /// Считается по клеткам при первом вопросе (см. `waters`).
     #[serde(skip)]
     waters: OnceLock<Waters>,
+    /// Клетки скал, в которых есть руда (см. `ores`).
+    #[serde(with = "crate::save::pairs")]
+    ores: BTreeMap<TilePos, Ore>,
 }
 
 /// Карта в сохранении: размер в нём не записан, он виден по числу клеток.
 #[derive(Deserialize)]
 struct MapFile {
     tiles: Vec<Tile>,
+    #[serde(default, with = "crate::save::pairs")]
+    ores: BTreeMap<TilePos, Ore>,
 }
 
 impl From<MapFile> for Map {
     fn from(file: MapFile) -> Self {
-        Self::from_tiles(file.tiles)
+        Self {
+            ores: file.ores,
+            ..Self::from_tiles(file.tiles)
+        }
     }
 }
 
@@ -130,6 +140,7 @@ impl Map {
             grid: Grid::new(tiles.len().isqrt()),
             tiles,
             waters: OnceLock::new(),
+            ores: BTreeMap::new(),
         }
     }
 
@@ -183,6 +194,9 @@ impl Map {
                 self.waters = OnceLock::new();
             }
             self.tiles[index] = tile;
+            if tile.kind != TileKind::Rock {
+                self.ores.remove(&(x, z));
+            }
         }
     }
 

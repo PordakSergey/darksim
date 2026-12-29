@@ -161,6 +161,10 @@ void main() {
         // На земле держится на пологом, на хвое и на круче. Траву видно сквозь снег.
         float steep = in_surface < 1.5 ? 0.52 : 0.25;
         float strength = in_surface > 1.5 && in_surface < 2.5 ? 0.80 : 0.96;
+        // Руда (SHOWS_THROUGH_SNOW в terrain.rs) проступает сквозь снег.
+        if (in_leaf.z < -0.5) {
+            strength = 0.40;
+        }
         vec3 up = in_surface > 1.5 && in_surface < 2.5 ? vec3(0.0, 1.0, 0.0) : normal;
         // Под снегом листья и хвоя ещё угадываются.
         vec3 snow = SNOW_COLOR * mix(1.0, leaf_shade, 0.55);

@@ -14,6 +14,7 @@ mod roster;
 mod settings;
 mod settler_info;
 mod speed;
+mod stock;
 mod thing_info;
 mod title;
 mod toolbar;
@@ -49,7 +50,7 @@ use crate::{
     render::{MapData, Renderer},
     save::{Saves, Slot, World},
     ui::{Anchor, Look, Panel, Rect, Ui, Widget},
-    world::{Activity, Camera, Item, MapSize, Promotion, Ray, RoofView, Scene, Settler, Structure},
+    world::{Activity, Camera, MapSize, Promotion, Ray, RoofView, Scene, Settler, Structure},
 };
 
 /// Если кадр длился дольше (например, окно таскали мышью), считаем, что прошло
@@ -267,7 +268,11 @@ impl App {
 
     /// Панели игры: дата, запасы и то, что выбрано.
     fn game_panels(&self) -> Vec<Panel> {
-        let mut stock = Panel::plain(&format!("{}\n{}", self.date_text(), self.stock_text()));
+        let mut stock = Panel::plain(&format!(
+            "{}\n{}",
+            self.date_text(),
+            stock::text(&self.scene)
+        ));
         stock.anchor = Anchor::TopRight;
         let mut panels = vec![stock];
         // Таблица занимает это же место.
@@ -516,19 +521,6 @@ impl App {
         let days = self.scene.config.seasons.season_days;
         let weather = weather_name(self.scene.conditions());
         format!("{date} из {days}, {temperature}, {weather}")
-    }
-
-    /// Сколько чего лежит на карте и сколько ещё нужно строителям.
-    fn stock_text(&self) -> String {
-        let lines = Item::ALL.map(|item| {
-            let (count, missing) = (self.scene.piles().count(item), self.scene.missing(item));
-            let mut line = format!("{:<9} {count}", capitalized(material_name(item)));
-            if missing > 0 {
-                line += &format!(", нужно {missing}");
-            }
-            line
-        });
-        lines.join("\n")
     }
 
     /// Сколько материала уйдёт на то, что сейчас протягивают.

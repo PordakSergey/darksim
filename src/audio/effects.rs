@@ -88,7 +88,7 @@ impl Effect {
             Sound::Built(Material::Stone) => Self::BuiltStone,
             Sound::Door => Self::Door,
             Sound::PutDown(Item::Logs) => Self::PutWood,
-            Sound::PutDown(Item::Stone) => Self::PutStone,
+            Sound::PutDown(Item::Stone | Item::Ore(_)) => Self::PutStone,
             Sound::PutDown(Item::Berries | Item::Turnips | Item::Fish) => Self::PutFood,
         }
     }

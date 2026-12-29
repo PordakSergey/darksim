@@ -45,3 +45,25 @@ logs = 3
 [rock]
 seconds = 8.0
 stones = 3
+
+# То же для клеток с рудой: сколько секунд копать и сколько руды выходит.
+# Камня из них нет.
+[coal]
+seconds = 8.0
+pieces = 5
+
+[iron]
+seconds = 12.0
+pieces = 4
+
+[copper]
+seconds = 10.0
+pieces = 4
+
+[silver]
+seconds = 13.0
+pieces = 3
+
+[gold]
+seconds = 15.0
+pieces = 2

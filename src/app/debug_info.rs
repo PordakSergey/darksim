@@ -174,6 +174,9 @@ impl DebugInfo<'_> {
             TileKind::Stone => "камень",
         };
         write!(out, "{kind}, высота {:.2}", tile.height)?;
+        if let Some(ore) = self.scene.map.ore((x, z)) {
+            write!(out, ", {}", item_name(crate::world::Item::Ore(ore)))?;
+        }
 
         let structures = self.scene.structures();
         if let Some(material) = structures.floor((x, z)) {

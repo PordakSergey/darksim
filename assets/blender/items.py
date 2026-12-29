@@ -102,6 +102,62 @@ def stone_pile():
     return b.finish()
 
 
+def ore_pile(name, seed, share):
+    """Куски руды: тёмная порода с вкраплениями. `share`: доля чистых кусков."""
+    b = ItemBuilder(f"{name}_pile", seed)
+    ore = f"{name}_ore"
+    places = [(-0.17, -0.11, 0.080), (0.14, -0.14, 0.078), (0.03, 0.15, 0.080), (-0.21, 0.12, 0.062),
+              (0.22, 0.08, 0.065), (-0.02, -0.01, 0.205), (0.10, 0.04, 0.190), (-0.09, 0.07, 0.185)]
+    for number, (x, y, z) in enumerate(places):
+        turn = Matrix.Rotation(b.rng.uniform(0, 3), 3, "Z") @ Matrix.Rotation(b.rng.uniform(-0.5, 0.5), 3, "X")
+        size = b.rng.uniform(0.13, 0.17)
+        is_pure = number / len(places) < share or number == 5
+        main = (ore if number % 2 else f"{ore}_light") if is_pure else "stone"
+        b.box((x, y, z), (size * 1.25, size, size * 0.9), main, turn, size * 0.16)
+        if is_pure:
+            continue
+        # Вкрапления: кусочки, утопленные в грани.
+        for _ in range(3):
+            side = Vector((b.rng.uniform(-0.5, 0.5), b.rng.uniform(-0.5, 0.5), 0.42)) * size
+            b.box(Vector((x, y, z)) + turn @ side, (0.055, 0.050, 0.045), f"{ore}_light", turn, 0.010)
+    return b.finish()
+
+
+def coal_pile():
+    """Уголь в низком ящике: на тёмном полу россыпь было бы не видно."""
+    b = ItemBuilder("coal_pile", 21)
+    b.box((0, 0, 0.02), (0.50, 0.42, 0.03), "timber")
+    for side in (-1, 1):
+        b.box((0, side * 0.215, 0.080), (0.55, 0.026, 0.125), "planks", None, 0.004)
+        b.box((side * 0.262, 0, 0.080), (0.026, 0.42, 0.125), "planks_dark", None, 0.004)
+    for number in range(16):
+        row, column = divmod(number, 4)
+        top = number in (5, 6, 9, 10)
+        for level in range(2 if top else 1):
+            place = Vector((-0.18 + 0.12 * column, -0.15 + 0.10 * row, 0.105 + 0.075 * level)) + b.jitter(0.014)
+            turn = Matrix.Rotation(b.rng.uniform(0, 3), 3, "Z") @ Matrix.Rotation(b.rng.uniform(-0.6, 0.6), 3, "X")
+            size = b.rng.uniform(0.085, 0.115)
+            b.box(place, (size * 1.2, size, size), "coal_light" if (number + level) % 3 == 0 else "coal",
+                  turn, size * 0.18)
+    return b.finish()
+
+
+def iron_pile():
+    return ore_pile("iron", 22, 0.5)
+
+
+def copper_pile():
+    return ore_pile("copper", 23, 0.4)
+
+
+def silver_pile():
+    return ore_pile("silver", 24, 0.15)
+
+
+def gold_pile():
+    return ore_pile("gold", 25, 0.1)
+
+
 def fish(b, center, turn):
     """Рыба вдоль X: тёмная спина, светлое брюхо, хвост лопаткой."""
     spin = Matrix.Rotation(turn, 3, "Z")
@@ -134,4 +190,4 @@ def fish_tray():
     return b.finish()
 
 
-run("items", [log_pile, berry_basket, stone_pile, fish_tray])
+run("items", [log_pile, berry_basket, stone_pile, fish_tray, coal_pile, iron_pile, copper_pile, silver_pile, gold_pile])

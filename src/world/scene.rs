@@ -117,10 +117,16 @@ pub enum MeshKind {
     CropLeaves,
     CropRoots,
     StonePile,
+    // Кучи руды.
+    CoalPile,
+    IronPile,
+    CopperPile,
+    SilverPile,
+    GoldPile,
 }
 
 impl MeshKind {
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 69] = [
         Self::Cube,
         Self::Plane,
         Self::Spruce,
@@ -185,6 +191,11 @@ impl MeshKind {
         Self::CropLeaves,
         Self::CropRoots,
         Self::StonePile,
+        Self::CoalPile,
+        Self::IronPile,
+        Self::CopperPile,
+        Self::SilverPile,
+        Self::GoldPile,
     ];
 
     /// Насколько гнётся на ветру. 0: стоит на месте.
@@ -270,7 +281,12 @@ impl MeshKind {
             Self::BerryBasket => (0.27, 0.0, 0.40),
             Self::TurnipCrate => (0.27, 0.0, 0.35),
             Self::FishTray => (0.30, 0.0, 0.25),
-            Self::StonePile => (0.34, 0.0, 0.36),
+            Self::StonePile
+            | Self::CoalPile
+            | Self::IronPile
+            | Self::CopperPile
+            | Self::SilverPile
+            | Self::GoldPile => (0.34, 0.0, 0.36),
             // По постройкам и поселенцам щёлкают иначе: см.
             // `Structures::pick_boxes` и `Settler::pick_box`.
             _ => (0.5, 0.0, 1.0),

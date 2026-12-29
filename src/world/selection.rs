@@ -21,9 +21,10 @@ const SETTLER: f32 = 0.40;
 const SLEEPER: f32 = 0.85;
 const PILE: f32 = 0.52;
 const BUSH: f32 = 0.58;
+const ORE: f32 = 0.62;
 
 impl Scene {
-    /// Кольцо вокруг выбранного поселенца, дерева, куста или кучи.
+    /// Кольцо вокруг выбранного поселенца, дерева, куста, кучи или руды.
     /// У комнаты кольца нет, она выделяется клетками.
     pub fn selection_ring(&self) -> Option<Ring> {
         let on_tile = |tile: TilePos, radius| Ring {
@@ -55,7 +56,7 @@ impl Scene {
                     radius: radius * object.transform.x_axis.truncate().length(),
                 })
             }
-            Selection::Tile(_) => None,
+            Selection::Tile(tile) => self.map.ore(tile).map(|_| on_tile(tile, ORE)),
         }
     }
 }

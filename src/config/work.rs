@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use serde::Deserialize;
 
 use super::{Section, check_positive};
-use crate::world::MeshKind;
+use crate::world::{MeshKind, Ore};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +20,11 @@ pub struct WorkConfig {
     pub broken_tree: TreeConfig,
     pub cursed_tree: TreeConfig,
     pub rock: RockConfig,
+    pub coal: OreConfig,
+    pub iron: OreConfig,
+    pub copper: OreConfig,
+    pub silver: OreConfig,
+    pub gold: OreConfig,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -36,7 +41,29 @@ pub struct RockConfig {
     pub stones: u32,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OreConfig {
+    pub seconds: f32,
+    pub pieces: u32,
+}
+
 impl WorkConfig {
+    pub fn ore(&self, ore: Ore) -> &OreConfig {
+        match ore {
+            Ore::Coal => &self.coal,
+            Ore::Iron => &self.iron,
+            Ore::Copper => &self.copper,
+            Ore::Silver => &self.silver,
+            Ore::Gold => &self.gold,
+        }
+    }
+
+    /// Сколько секунд копать клетку скалы, пустую или с рудой.
+    pub fn mine_seconds(&self, ore: Option<Ore>) -> f32 {
+        ore.map_or(self.rock.seconds, |ore| self.ore(ore).seconds)
+    }
+
     pub fn tree(&self, kind: MeshKind) -> &TreeConfig {
         match kind {
             MeshKind::SpruceYoung => &self.spruce_young,
@@ -73,6 +100,12 @@ impl Section for WorkConfig {
         }
         check_positive("rock.seconds", self.rock.seconds)?;
         ensure!(self.rock.stones <= 1000, "rock.stones: слишком много");
+        for ore in Ore::ALL {
+            let config = self.ore(ore);
+            let name = format!("{ore:?}").to_lowercase();
+            check_positive(&format!("{name}.seconds"), config.seconds)?;
+            ensure!(config.pieces <= 1000, "{name}.pieces: слишком много");
+        }
         Ok(())
     }
 }

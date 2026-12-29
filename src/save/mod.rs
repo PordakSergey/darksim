@@ -86,6 +86,7 @@ pub struct World {
 struct BodyRef<'a> {
     seed: i32,
     from_corner: bool,
+    has_ores: bool,
     camera: &'a Camera,
     scene: &'a Scene,
 }
@@ -96,6 +97,9 @@ struct Body {
     /// Раньше точка (0, 0) была в середине карты, теперь она в углу.
     #[serde(default)]
     from_corner: bool,
+    /// Раньше руды в скалах не было. Тогда раскладываем её при чтении.
+    #[serde(default)]
+    has_ores: bool,
     camera: Camera,
     scene: Scene,
 }
@@ -209,6 +213,7 @@ fn to_text(seed: i32, scene: &Scene, camera: &Camera) -> Result<String> {
     let body = BodyRef {
         seed,
         from_corner: true,
+        has_ores: true,
         camera,
         scene,
     };
@@ -235,6 +240,9 @@ fn from_text(text: &str, config: Arc<Config>) -> Result<World> {
         let shift = Vec3::new(half, 0.0, half);
         scene.shift(shift);
         camera.shift(shift);
+    }
+    if !body.has_ores {
+        scene.map.place_ores(body.seed);
     }
     scene.restore(config)?;
     Ok(World {
@@ -311,6 +319,22 @@ mod tests {
         let after = |scene| to_text(7, scene, &camera).unwrap();
         assert!(after(&original) != text, "мир изменился");
         assert!(after(&original) == after(&loaded.scene), "миры разошлись");
+    }
+
+    #[test]
+    fn old_worlds_get_their_ores() {
+        let scene = Scene::generate(1, MapSize::Small, Default::default());
+        let text = to_text(1, &scene, &Camera::new()).unwrap();
+        let (start, _) = text.split_once(",\"ores\":").unwrap();
+        let rest = &text[start.len()..];
+        let end = rest.find("]]").map_or(0, |end| end + 2);
+        let old = format!("{start}{}", &rest[end..]).replace("\"has_ores\":true,", "");
+        assert!(old.len() < text.len());
+        let loaded = from_text(&old, Default::default()).unwrap().scene;
+        for (x, z, _) in scene.map.tiles() {
+            let tile = (x as i32, z as i32);
+            assert_eq!(loaded.map.ore(tile), scene.map.ore(tile));
+        }
     }
 
     #[test]

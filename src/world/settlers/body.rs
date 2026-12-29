@@ -118,7 +118,7 @@ pub fn parts(pose: &Pose) -> Vec<Object> {
         let size = match item {
             Item::Logs => 0.55,
             Item::Berries => 0.80,
-            Item::Stone => 0.60,
+            Item::Stone | Item::Ore(_) => 0.60,
             Item::Turnips => 0.75,
             Item::Fish => 0.75,
         };

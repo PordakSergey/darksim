@@ -1,4 +1,4 @@
-//! Копание скал: клетка скалы превращается в каменный пол и груду камня.
+//! Копание скал: клетка скалы превращается в каменный пол и груду камня или руды.
 
 use std::collections::BTreeSet;
 
@@ -25,6 +25,10 @@ impl Work {
 }
 
 impl Scene {
+    pub fn is_rock_marked(&self, tile: TilePos) -> bool {
+        self.work.rocks.contains(&tile)
+    }
+
     fn is_rock(&self, tile: TilePos) -> bool {
         let ground = self.map.get(tile.0, tile.1);
         ground.is_some_and(|ground| ground.kind == TileKind::Rock)
@@ -97,7 +101,7 @@ impl Scene {
         }
         let progress = self.work.progress.entry(tile).or_default();
         *progress += dt;
-        if *progress >= self.config.work.rock.seconds {
+        if *progress >= self.config.work.mine_seconds(self.map.ore(tile)) {
             self.dig_out(tile);
             settler.stop_job();
         }
@@ -106,6 +110,7 @@ impl Scene {
     fn dig_out(&mut self, tile: TilePos) {
         self.work.rocks.remove(&tile);
         self.work.progress.remove(&tile);
+        let (item, count) = self.found_in(tile);
         let floor = Tile {
             kind: TileKind::Stone,
             height: PLAIN_HEIGHT,
@@ -117,7 +122,16 @@ impl Scene {
         self.collapse_roofs();
         self.structures_changed();
         self.sound(Sound::Crumble, tile_center(tile.0, tile.1));
-        self.drop_items(tile, Item::Stone, self.config.work.rock.stones);
+        self.drop_items(tile, item, count);
+    }
+
+    /// Что и сколько выйдет из клетки скалы.
+    fn found_in(&self, tile: TilePos) -> (Item, u32) {
+        let work = &self.config.work;
+        match self.map.ore(tile) {
+            Some(ore) => (Item::Ore(ore), work.ore(ore).pieces),
+            None => (Item::Stone, work.rock.stones),
+        }
     }
 
     /// Задаёт примерку. Скалы под ней красит та же картинка, что и помеченные,
@@ -195,6 +209,30 @@ mod tests {
         let room = scene.structures().room_at((67, 60)).expect("пещера");
         assert_eq!((room.tiles.len(), room.doors), (8, 1));
         assert!(!scene.is_buildable((69, 61)));
+    }
+
+    #[test]
+    fn ore_is_dug_slower_and_gives_itself_instead_of_stone() {
+        let mut scene = cliff();
+        scene.map.place_ores(1);
+        let is_edge = |&(x, z): &TilePos| x == 64 && scene.map.ore((x, z)).is_some();
+        let edge = Area::between((64, 0), (64, 190));
+        let tile = edge.tiles().find(is_edge).expect("руда у края");
+        let ore = scene.map.ore(tile).unwrap();
+        for settler in 0..2 {
+            let place = (62, tile.1 + settler);
+            scene.settlers[settler as usize] =
+                Settler::newcomer(settler as usize, place, PLAIN_HEIGHT);
+        }
+        scene.execute(Plan::Mine(Area::between(tile, tile)));
+        for _ in 0..40 * 20 {
+            scene.update_settlers(0.05);
+        }
+        let config = &scene.config.work;
+        assert!(config.mine_seconds(Some(ore)) >= config.mine_seconds(None));
+        assert_eq!(scene.piles().count(Item::Ore(ore)), config.ore(ore).pieces);
+        assert_eq!(scene.piles().count(Item::Stone), 0);
+        assert_eq!(scene.map.ore(tile), None);
     }
 
     #[test]
