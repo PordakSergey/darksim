@@ -75,7 +75,7 @@ impl Scene {
         if let Some(object) = self.objects.remove(&id) {
             // Падает в сторону от того, кто рубил.
             let root = object.transform.w_axis.truncate();
-            self.sound(Sound::TreeCreak, root);
+            self.sound(Sound::TreeFall, root);
             let away = root - settler;
             self.work.falling.push(FallingTree {
                 object,

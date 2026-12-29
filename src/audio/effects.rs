@@ -17,7 +17,7 @@ pub enum Effect {
     Hoe,
     Rustle,
     Bite,
-    TreeCreak,
+    TreeFall,
     TreeThud,
     Crumble,
     BuiltWood,
@@ -49,7 +49,7 @@ impl Effect {
         Self::Hoe,
         Self::Rustle,
         Self::Bite,
-        Self::TreeCreak,
+        Self::TreeFall,
         Self::TreeThud,
         Self::Crumble,
         Self::BuiltWood,
@@ -78,7 +78,7 @@ impl Effect {
             Sound::Hoe => Self::Hoe,
             Sound::Rustle => Self::Rustle,
             Sound::Bite => Self::Bite,
-            Sound::TreeCreak => Self::TreeCreak,
+            Sound::TreeFall => Self::TreeFall,
             Sound::TreeThud => Self::TreeThud,
             Sound::Crumble => Self::Crumble,
             Sound::Built(Material::Wood) => Self::BuiltWood,
@@ -114,7 +114,7 @@ impl Effect {
             Self::PutWood | Self::PutStone | Self::Door => 0.45,
             Self::HammerWood | Self::HammerStone => 0.55,
             Self::Axe | Self::Pickaxe => 0.65,
-            Self::BuiltWood | Self::BuiltStone | Self::TreeCreak => 0.60,
+            Self::BuiltWood | Self::BuiltStone | Self::TreeFall => 0.60,
             Self::TreeThud | Self::Crumble => 0.95,
             Self::Click => 0.25,
             Self::Accept | Self::Refuse => 0.35,
@@ -229,24 +229,30 @@ impl Effect {
                 track.crunch(rng, 0.0, 0.05, 26, band(900.0, 4200.0 * k), 0.9);
                 track.crunch(rng, 0.17, 0.08, 18, band(600.0, 2600.0), 0.5);
             }
-            Self::TreeCreak => {
-                // Волокна лопаются всё чаще, пока ствол клонится.
-                let mut at = 0.0;
-                while at < 1.05 {
-                    let hurry = at / 1.05;
-                    let loud = 0.25 + 0.65 * hurry;
-                    let pitch = k * (1.0 + 0.25 * hurry) * rng.range(0.97, 1.03);
-                    track.ring(
-                        at,
-                        &[
-                            (310.0 * pitch, loud, 0.014),
-                            (735.0 * pitch, loud * 0.6, 0.010),
-                            (1390.0 * pitch, loud * 0.3, 0.006),
-                        ],
-                    );
-                    at += (0.050 - 0.036 * hurry) * rng.range(0.6, 1.4);
+            Self::TreeFall => {
+                // Рвутся волокна: сухой треск вразнобой. Только шум, без призвука:
+                // от щелчков одной высоты дерево скрипело бы, как трещотка.
+                for _ in 0..7 {
+                    let at = rng.range(0.0, 0.34);
+                    let loud = rng.range(0.15, 0.45);
+                    let low = rng.range(250.0, 700.0);
+                    track.burst(rng, at, band(low, low * 7.0), loud, 0.0008, 0.011);
+                    track.crunch(rng, at, 0.05, 5, band(900.0, 5000.0), loud * 0.5);
                 }
-                track.crunch(rng, 0.75, 0.35, 16, band(800.0, 5000.0), 0.7);
+                // Ствол надломился.
+                let snap = 0.36 * k;
+                track.burst(rng, snap, band(110.0, 900.0), 0.85, 0.001, 0.045);
+                track.burst(rng, snap, band(700.0, 5500.0), 0.70, 0.0006, 0.014);
+                track.crunch(rng, snap, 0.22, 22, band(500.0, 4200.0), 0.40);
+                // Крона рассекает воздух всё быстрее, пока не ляжет на землю.
+                track.hiss(rng, |t| {
+                    let fall = ((t - snap) / (1.30 - snap)).clamp(0.0, 1.0);
+                    let fade = 1.0 - ((t - 1.28) / 0.20).clamp(0.0, 1.0);
+                    let air = band(180.0 + 240.0 * fall, 900.0 + 2300.0 * fall);
+                    (0.75 * fall * fall * fade, air)
+                });
+                // Ветки задевают соседей.
+                track.crunch(rng, 0.85, 0.45, 20, band(900.0, 5000.0), 0.16);
             }
             Self::TreeThud => {
                 // Глухой удар, который проседает по высоте.
@@ -358,7 +364,7 @@ impl Effect {
             Self::Rustle | Self::PutWood | Self::PutStone | Self::PutFood => 0.45,
             Self::BuiltWood | Self::BuiltStone | Self::Accept | Self::Refuse => 0.55,
             Self::Door => 0.60,
-            Self::TreeCreak => 1.25,
+            Self::TreeFall => 1.55,
             Self::TreeThud | Self::Crumble => 1.40,
         }
     }

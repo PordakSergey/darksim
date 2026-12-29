@@ -31,7 +31,7 @@ pub enum Sound {
     Rustle,
     Bite,
     /// Дерево начало падать и упало.
-    TreeCreak,
+    TreeFall,
     TreeThud,
     /// Скала осыпалась.
     Crumble,
@@ -158,7 +158,7 @@ mod tests {
         for sound in [
             Sound::Step(Surface::Grass),
             Sound::Axe,
-            Sound::TreeCreak,
+            Sound::TreeFall,
             Sound::TreeThud,
             Sound::Pickaxe,
             Sound::Crumble,
