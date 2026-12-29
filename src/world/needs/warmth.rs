@@ -6,7 +6,7 @@ use crate::world::{
     map::tile_center,
     scene::Scene,
     settlers::Settler,
-    work::{Job, Others, SEARCH_LIMIT},
+    work::{Job, Others},
 };
 
 /// Достаточно согрелся, чтобы уйти от огня.
@@ -67,7 +67,7 @@ impl Scene {
         }
         let places = self.warm_places(others).into_iter();
         let (tile, path) = self.nearest(settler, places.map(|tile| (tile, tile)), |tile| {
-            self.path_to(settler, tile, SEARCH_LIMIT)
+            self.path_to(settler, tile, self.search_limit())
         })?;
         Some((Job::Warm(tile), path))
     }

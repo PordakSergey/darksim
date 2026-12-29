@@ -14,6 +14,7 @@ mod refueling;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use glam::Mat4;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -105,8 +106,6 @@ const CANDIDATES: usize = 4;
 const DETOUR_CANDIDATES: usize = 10;
 /// Во сколько раз дорога длиннее прямой, чтобы считаться обходом.
 const DETOUR: f32 = 1.8;
-/// Сколько клеток проверить, выбирая дело. Приказ игрока ищет дорогу без предела.
-pub(super) const SEARCH_LIMIT: usize = 4000;
 /// Через сколько секунд снова искать работу, если ничего не нашлось. Поиск
 /// пути недёшев, каждый кадр его повторять нельзя.
 pub(super) const SEARCH_PAUSE: f32 = 1.5;
@@ -129,6 +128,12 @@ pub struct Work {
 }
 
 impl Work {
+    pub fn shift(&mut self, shift: Mat4) {
+        for tree in &mut self.falling {
+            tree.shift(shift);
+        }
+    }
+
     pub fn has_tree(&self, tile: TilePos) -> bool {
         self.trees.contains_key(&tile)
     }
@@ -169,6 +174,12 @@ pub struct Promotion {
 }
 
 impl Scene {
+    /// Сколько клеток проверить, выбирая дело: четверть карты. Приказ игрока
+    /// ищет дорогу без предела.
+    pub(in crate::world) fn search_limit(&self) -> usize {
+        self.map.grid().len() / 4
+    }
+
     /// Кто и чему научился с прошлого вызова.
     pub fn take_promotions(&mut self) -> Vec<Promotion> {
         std::mem::take(&mut self.promotions)
@@ -336,7 +347,7 @@ impl Scene {
             speed.unwrap_or(1.0).powi(2)
         };
         self.most_suitable(settler, free, appeal, |tile| {
-            self.path_beside(settler, tile, SEARCH_LIMIT)
+            self.path_beside(settler, tile, self.search_limit())
         })
     }
 

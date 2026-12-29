@@ -20,7 +20,7 @@ use super::{
 };
 use crate::world::{
     TilePos,
-    map::{CHANGE_RADIUS, DETAIL, MAP_SIZE, Map, Relief, TileKind},
+    map::{CHANGE_RADIUS, DETAIL, Map, Relief, TileKind},
     random,
 };
 
@@ -31,8 +31,11 @@ const STONES_PER_TILE: u32 = 7;
 
 /// Сторона куска в клетках.
 const CHUNK: usize = 16;
+
 /// Кусков в стороне карты.
-const CHUNKS: usize = MAP_SIZE.div_ceil(CHUNK);
+fn chunks_along(map_side: usize) -> usize {
+    map_side.div_ceil(CHUNK)
+}
 
 pub struct Terrain {
     /// Строка за строкой. `None`, где одно море: пустых буферов в Vulkan не бывает.
@@ -48,7 +51,7 @@ impl Terrain {
         map: &Map,
         relief: &Relief,
     ) -> Result<Self> {
-        let chunks = (0..CHUNKS * CHUNKS)
+        let chunks = (0..chunks_along(map.side()).pow(2))
             .map(|index| upload_chunk(ctx, pool, map, relief, index))
             .collect::<Result<_>>()?;
         let instance = [Instance::solid(Mat4::IDENTITY, Vec3::ONE, Surface::Ground)];
@@ -69,7 +72,7 @@ impl Terrain {
         relief: &Relief,
         tiles: &[TilePos],
     ) -> Result<()> {
-        for index in changed_chunks(tiles) {
+        for index in changed_chunks(tiles, map.side()) {
             let fresh = upload_chunk(ctx, pool, map, relief, index)?;
             if let Some(mut old) = std::mem::replace(&mut self.chunks[index], fresh) {
                 old.destroy(ctx);
@@ -97,7 +100,8 @@ fn upload_chunk(
     relief: &Relief,
     index: usize,
 ) -> Result<Option<GpuMesh>> {
-    let (x, z) = (index % CHUNKS * CHUNK, index / CHUNKS * CHUNK);
+    let row = chunks_along(map.side());
+    let (x, z) = (index % row * CHUNK, index / row * CHUNK);
     let mesh = build_mesh(map, relief, x..x + CHUNK, z..z + CHUNK);
     if mesh.indices.is_empty() {
         return Ok(None);
@@ -106,15 +110,15 @@ fn upload_chunk(
 }
 
 /// Номера кусков, до которых дотянулись изменения рельефа.
-fn changed_chunks(tiles: &[TilePos]) -> BTreeSet<usize> {
+fn changed_chunks(tiles: &[TilePos], map_side: usize) -> BTreeSet<usize> {
     // Ещё одна клетка: нормали и подробность сетки зависят от соседей.
     let radius = CHANGE_RADIUS + 1;
-    let chunk = |tile: i32| tile.clamp(0, MAP_SIZE as i32 - 1) as usize / CHUNK;
+    let chunk = |tile: i32| tile.clamp(0, map_side as i32 - 1) as usize / CHUNK;
     let range = |tile: i32| chunk(tile - radius)..=chunk(tile + radius);
     let mut chunks = BTreeSet::new();
     for &(x, z) in tiles {
         for row in range(z) {
-            chunks.extend(range(x).map(|column| row * CHUNKS + column));
+            chunks.extend(range(x).map(|column| row * chunks_along(map_side) + column));
         }
     }
     chunks
@@ -292,13 +296,13 @@ fn add_stone(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::map::{MAP_LENGTH, generate};
+    use crate::world::map::{MAP_SIZE, generate};
 
     /// Земля без щелей: у соседних клеток общие края совпадают, даже если
     /// одна клетка подробная, а другая из одного квадрата.
     #[test]
     fn ground_has_no_cracks() {
-        let map = generate(1);
+        let map = generate(1, Default::default());
         let relief = Relief::new(&map);
         let is_plain = |x: usize, z: usize| {
             let kind = map.get(x as i32, z as i32).unwrap().kind;
@@ -323,7 +327,7 @@ mod tests {
     /// Все грани смотрят наружу, иначе в поверхности были бы дыры.
     #[test]
     fn surface_faces_out_and_stays_light() {
-        let map = generate(1);
+        let map = generate(1, Default::default());
         let mesh = build_mesh(&map, &Relief::new(&map), 0..MAP_SIZE, 0..MAP_SIZE);
         let (mut down, mut total) = (0, 0);
         for triangle in mesh.indices.chunks(3) {
@@ -331,22 +335,30 @@ mod tests {
             let [pa, pb, pc] = [a, b, c].map(|vertex| Vec3::from(vertex.position));
             let winding = (pb - pa).cross(pc - pa);
             assert!(winding.dot(Vec3::from(a.normal)) >= 0.0);
-            assert!(pa.abs().max_element() <= MAP_LENGTH);
+            assert!(pa.abs().max_element() <= MAP_SIZE as f32);
             down += usize::from(winding.y < -1e-6);
             total += 1;
         }
         // Нижние грани бывают только у наклонившихся камней.
         assert!(down * 50 < total, "{down} из {total}");
-        assert!(total < 260_000, "{total}");
+        assert!(total < 16 * MAP_SIZE * MAP_SIZE, "{total}");
     }
 
     #[test]
     fn only_nearby_chunks_change() {
-        assert_eq!(changed_chunks(&[(24, 24)]).len(), 1, "посередине куска");
-        assert_eq!(changed_chunks(&[(33, 24)]).len(), 2, "у границы");
-        assert_eq!(changed_chunks(&[(32, 32), (31, 31)]).len(), 4, "на углу");
         assert_eq!(
-            changed_chunks(&[(0, 0)]).len(),
+            changed_chunks(&[(24, 24)], MAP_SIZE).len(),
+            1,
+            "посередине куска"
+        );
+        assert_eq!(changed_chunks(&[(33, 24)], MAP_SIZE).len(), 2, "у границы");
+        assert_eq!(
+            changed_chunks(&[(32, 32), (31, 31)], MAP_SIZE).len(),
+            4,
+            "на углу"
+        );
+        assert_eq!(
+            changed_chunks(&[(0, 0)], MAP_SIZE).len(),
             1,
             "за краем карты кусков нет"
         );

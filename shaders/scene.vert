@@ -50,7 +50,7 @@ void main() {
         float fade = smoothstep(GRASS_FADE_END, GRASS_FADE_START,
             distance(globals.camera.xyz, root));
         // Под постройкой пучок сжимается в точку.
-        ivec2 tile = ivec2(floor(root.xz)) + textureSize(cover_map, 0) / 2;
+        ivec2 tile = ivec2(floor(root.xz));
         float cover = texelFetch(cover_map, tile, 0).r * 255.0;
         float open = cover > 175.0 ? 0.0 : 1.0;
         // Под снегом видны только верхушки. В комнате (150) снега нет.

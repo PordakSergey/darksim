@@ -5,11 +5,15 @@ use super::{graphics::Preset, settings::Settings, thing_info::moment_text};
 use crate::{
     save::{Moment, Saves, Slot},
     ui::{Anchor, Line, Panel, Tone},
+    world::MapSize,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Item {
+    /// Открыть страницу с размерами карты.
     NewGame,
+    /// Начать игру на карте такого размера.
+    Start(MapSize),
     /// Открыть страницу с сохранениями.
     Saves,
     Continue,
@@ -47,6 +51,8 @@ enum Item {
 enum Page {
     /// Главное меню.
     Title,
+    /// Какого размера карта в новой игре.
+    NewGame,
     #[default]
     Pause,
     Saves,
@@ -60,6 +66,7 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Self::Title => "simrust",
+            Self::NewGame => "Размер карты",
             Self::Pause => "Пауза",
             Self::Saves => "Загрузить",
             Self::Settings => "Настройки",
@@ -71,6 +78,12 @@ impl Page {
     fn items(self) -> &'static [Item] {
         match self {
             Self::Title => &[Item::NewGame, Item::Saves, Item::Settings, Item::Quit],
+            Self::NewGame => &[
+                Item::Start(MapSize::Small),
+                Item::Start(MapSize::Medium),
+                Item::Start(MapSize::Large),
+                Item::Back,
+            ],
             Self::Saves => &[
                 Item::Load(Slot::Auto),
                 Item::Load(Slot::Manual),
@@ -113,7 +126,7 @@ impl Page {
     fn hints(self) -> &'static [&'static str] {
         match self {
             // Здесь и так всё ясно.
-            Self::Title => &[],
+            Self::Title | Self::NewGame => &[],
             Self::Pause => &["Мышь или стрелки: выбрать", "Esc: вернуться в игру"],
             Self::Saves => &["Мышь или стрелки: выбрать", "Esc: назад"],
             Self::Settings | Self::Screen => {
@@ -145,7 +158,7 @@ pub enum Outcome {
     PageTurned,
     Save,
     Load(Slot),
-    NewGame,
+    NewGame(MapSize),
     /// Выйти в главное меню.
     Leave,
     Close,
@@ -193,22 +206,28 @@ impl Menu {
         Outcome::PageTurned
     }
 
+    /// Выбирает пункт на открытой странице.
+    fn select(&mut self, item: Item) {
+        let place = self.page.items().iter().position(|&other| other == item);
+        self.selected = place.unwrap_or(0);
+    }
+
     /// Esc: на страницу назад, а с первой в игру. Из главного меню идти некуда.
     pub fn back(&mut self) -> Outcome {
         match self.page {
             Page::Title => Outcome::Nothing,
             Page::Pause => Outcome::Close,
-            Page::Saves | Page::Settings | Page::Graphics | Page::Screen => {
+            Page::NewGame | Page::Saves | Page::Settings | Page::Graphics | Page::Screen => {
                 // Стоим на том же пункте, с которого ушли.
                 let (page, entrance) = match self.page {
+                    Page::NewGame => (self.root, Item::NewGame),
                     Page::Saves => (self.root, Item::Saves),
                     Page::Graphics => (Page::Settings, Item::Graphics),
                     Page::Screen => (Page::Settings, Item::Screen),
                     _ => (self.root, Item::Settings),
                 };
                 self.page = page;
-                let place = self.page.items().iter().position(|&item| item == entrance);
-                self.selected = place.unwrap_or(0);
+                self.select(entrance);
                 Outcome::PageTurned
             }
         }
@@ -244,7 +263,12 @@ impl Menu {
             Item::Graphics => self.open(Page::Graphics),
             Item::Screen => self.open(Page::Screen),
             Item::Saves => self.open(Page::Saves),
-            Item::NewGame => Outcome::NewGame,
+            Item::NewGame => {
+                self.open(Page::NewGame);
+                self.select(Item::Start(MapSize::default()));
+                Outcome::PageTurned
+            }
+            Item::Start(size) => Outcome::NewGame(size),
             Item::Leave => Outcome::Leave,
             Item::Back => self.back(),
             Item::Save => Outcome::Save,
@@ -259,6 +283,7 @@ impl Menu {
         let before = settings.clone();
         match self.item() {
             Item::NewGame
+            | Item::Start(_)
             | Item::Saves
             | Item::Leave
             | Item::Continue
@@ -294,9 +319,9 @@ impl Menu {
     }
 
     pub fn panel(&self, settings: &Settings) -> Panel {
-        let is_title = self.page == Page::Title;
+        let is_centered = matches!(self.page, Page::Title | Page::NewGame);
         let line = |text: String, tone| Line {
-            text: if is_title {
+            text: if is_centered {
                 format!("{text:^TITLE_WIDTH$}")
             } else {
                 text
@@ -336,6 +361,9 @@ impl Menu {
         let (label, value) = match item {
             Item::Continue => return "Продолжить".to_owned(),
             Item::NewGame => return "Новая игра".to_owned(),
+            Item::Start(size) => {
+                return format!("{} ({side}×{side})", size.name(), side = size.side());
+            }
             Item::Saves => return "Загрузить".to_owned(),
             Item::Leave => return "Выйти в главное меню".to_owned(),
             Item::Quit if self.root == Page::Title => return "Выход".to_owned(),
@@ -483,10 +511,8 @@ mod tests {
         let expected = ["simrust", "Новая игра", "Загрузить", "Настройки", "Выход"];
         assert_eq!(items(&menu), expected);
         assert_eq!(menu.back(), Outcome::Nothing);
-        assert_eq!(menu.activate(&mut settings), Outcome::NewGame);
-
         // Каждая страница возвращает в главное меню, а не в меню паузы.
-        for item in [Item::Saves, Item::Settings] {
+        for item in [Item::NewGame, Item::Saves, Item::Settings] {
             let index = Page::Title.items().iter().position(|&i| i == item);
             assert!(menu.select_line(index.unwrap() + HEADER));
             assert_eq!(menu.activate(&mut settings), Outcome::PageTurned);
@@ -494,6 +520,26 @@ mod tests {
             assert_eq!(menu.back(), Outcome::PageTurned);
             assert_eq!(items(&menu), expected);
             assert_eq!(menu.item(), item);
+        }
+    }
+
+    #[test]
+    fn new_game_asks_for_the_map_size() {
+        let mut settings = Settings::default();
+        let mut menu = Menu {
+            root: Page::Title,
+            page: Page::Title,
+            ..Menu::default()
+        };
+        assert_eq!(menu.activate(&mut settings), Outcome::PageTurned);
+        // Дважды нажать Enter: обычная карта.
+        let medium = Outcome::NewGame(MapSize::Medium);
+        assert_eq!(menu.activate(&mut settings), medium);
+        for (index, size) in MapSize::ALL.into_iter().enumerate() {
+            assert!(menu.select_line(index + HEADER));
+            assert_eq!(menu.activate(&mut settings), Outcome::NewGame(size));
+            let text = &menu.panel(&settings).lines[index + HEADER].text;
+            assert!(text.contains(&size.side().to_string()), "{text}");
         }
     }
 

@@ -7,7 +7,7 @@ const vec3 SNOW_COLOR = vec3(0.215, 0.235, 0.280);
 // Есть ли над точкой крыша: в комнатах снега нет.
 bool is_sheltered(vec2 place) {
     ivec2 size = textureSize(cover_map, 0);
-    ivec2 tile = clamp(ivec2(floor(place)) + size / 2, ivec2(0), size - 1);
+    ivec2 tile = clamp(ivec2(floor(place)), ivec2(0), size - 1);
     float value = texelFetch(cover_map, tile, 0).r * 255.0;
     return value > 125.0 && value < 225.0;
 }
@@ -15,14 +15,14 @@ bool is_sheltered(vec2 place) {
 // Проталина вокруг очага: 0 у огня, 1 там, где снег лежит как обычно.
 float away_from_fire(vec2 place) {
     ivec2 size = textureSize(cover_map, 0);
-    ivec2 here = ivec2(floor(place)) + size / 2;
+    ivec2 here = ivec2(floor(place));
     float away = 1.0;
     for (int z = -1; z <= 1; z++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 tile = clamp(here + ivec2(x, z), ivec2(0), size - 1);
             float value = texelFetch(cover_map, tile, 0).r * 255.0;
             if (abs(value - 240.0) < 1.0) {
-                float distance = distance(place, vec2(tile - size / 2) + 0.5);
+                float distance = distance(place, vec2(tile) + 0.5);
                 away = min(away, smoothstep(0.55, 1.15, distance + 0.35 * noise(place * 4.0)));
             }
         }

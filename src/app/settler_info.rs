@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn panel_warns_about_hunger() {
-        let scene = Scene::generate(1, Default::default());
+        let scene = Scene::generate(1, Default::default(), Default::default());
         let mut settler = Settler::new("Проба", (0, 0), 0.0);
         let text = |settler: &Settler| {
             let lines = panel(settler, &scene).lines;

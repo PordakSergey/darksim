@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn ring_surrounds_the_selected_and_keeps_its_color() {
-        let mut scene = Scene::generate(1, Default::default());
+        let mut scene = Scene::generate(1, Default::default(), Default::default());
         assert_eq!(scene.selection_ring(), None);
 
         let place = scene.settlers[0].place();

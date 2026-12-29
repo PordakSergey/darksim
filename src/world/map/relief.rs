@@ -14,15 +14,10 @@ use glam::{Vec2, Vec3};
 
 use crate::world::area::TilePos;
 
-use super::{
-    MAP_LENGTH, MAP_SIZE, Map, PLAIN_HEIGHT, TILE_SIZE, TileKind, rivers::FORD_HEIGHT,
-    rocks::RockShape,
-};
+use super::{Map, PLAIN_HEIGHT, TILE_SIZE, TileKind, rivers::FORD_HEIGHT, rocks::RockShape};
 
 /// Шагов сетки в стороне клетки.
 pub const DETAIL: usize = 4;
-/// Точек сетки в стороне карты: на одну больше, чем шагов.
-const POINTS: usize = MAP_SIZE * DETAIL + 1;
 const STEP: f32 = TILE_SIZE / DETAIL as f32;
 
 /// Дальше этого расстояния от суши дно нас не интересует, метры.
@@ -46,17 +41,21 @@ struct Window {
 }
 
 impl Window {
-    const ALL: Self = Self {
-        x: 0,
-        z: 0,
-        width: POINTS,
-        height: POINTS,
-    };
+    /// Вся карта, `points` точек вдоль стороны.
+    fn all(points: usize) -> Self {
+        Self {
+            x: 0,
+            z: 0,
+            width: points,
+            height: points,
+        }
+    }
 
-    /// Клетка и `radius` клеток вокруг неё.
-    fn around((x, z): TilePos, radius: i32) -> Self {
-        let start = |tile: i32| (tile - radius).clamp(0, MAP_SIZE as i32) as usize * DETAIL;
-        let end = |tile: i32| (tile + radius + 1).clamp(0, MAP_SIZE as i32) as usize * DETAIL;
+    /// Клетка и `radius` клеток вокруг неё. `side`: сторона карты в клетках.
+    fn around((x, z): TilePos, radius: i32, side: usize) -> Self {
+        let side = side as i32;
+        let start = |tile: i32| (tile - radius).clamp(0, side) as usize * DETAIL;
+        let end = |tile: i32| (tile + radius + 1).clamp(0, side) as usize * DETAIL;
         Self {
             x: start(x),
             z: start(z),
@@ -93,7 +92,9 @@ pub const CHANGE_RADIUS: i32 = 4;
 const NEEDED_RADIUS: i32 = 5;
 
 pub struct Relief {
-    /// Строка за строкой, `POINTS` × `POINTS`.
+    /// Точек сетки вдоль стороны карты: на одну больше, чем шагов.
+    points: usize,
+    /// Строка за строкой, `points` × `points`.
     heights: Vec<f32>,
     colors: Vec<Vec3>,
     /// Насколько точка сетки сдвинута в сторону. Не ноль только в скалах.
@@ -103,18 +104,18 @@ pub struct Relief {
 
 impl Relief {
     pub fn new(map: &Map) -> Self {
-        Self::compute(map, Window::ALL)
+        Self::compute(map, Window::all(map.side() * DETAIL + 1))
     }
 
     /// Пересчитывает землю вокруг изменившейся клетки. Всю карту считать
     /// долго: игра заметно дёргалась бы.
     pub fn update(&mut self, map: &Map, tile: TilePos) {
-        let window = Window::around(tile, CHANGE_RADIUS + NEEDED_RADIUS);
+        let window = Window::around(tile, CHANGE_RADIUS + NEEDED_RADIUS, map.side());
         let fresh = Self::compute(map, window);
         // У края участка не хватало соседей, эти точки не берём.
-        for (x, z) in Window::around(tile, CHANGE_RADIUS).points() {
+        for (x, z) in Window::around(tile, CHANGE_RADIUS, map.side()).points() {
             let from = (z - window.z) * window.width + x - window.x;
-            let to = z * POINTS + x;
+            let to = z * self.points + x;
             self.heights[to] = fresh.heights[from];
             self.colors[to] = fresh.colors[from];
             self.offsets[to] = fresh.offsets[from];
@@ -188,6 +189,7 @@ impl Relief {
             colors.push(ground * grain * wetness(height));
         }
         Self {
+            points: window.width,
             heights,
             colors,
             offsets,
@@ -197,17 +199,22 @@ impl Relief {
 
     /// Высота точки сетки. Клетка (x, z) начинается в точке (x, z) * DETAIL.
     pub fn height(&self, x: usize, z: usize) -> f32 {
-        self.heights[z * POINTS + x]
+        self.heights[z * self.points + x]
     }
 
     pub fn color(&self, x: usize, z: usize) -> Vec3 {
-        self.colors[z * POINTS + x]
+        self.colors[z * self.points + x]
     }
 
     /// Точка сетки в мире.
     pub fn position(&self, x: usize, z: usize) -> Vec3 {
-        let place = point(x, z) + self.offsets[z * POINTS + x];
+        let place = point(x, z) + self.offsets[z * self.points + x];
         Vec3::new(place.x, self.height(x, z), place.y)
+    }
+
+    /// Шагов сетки вдоль стороны карты.
+    pub fn steps(&self) -> usize {
+        self.points - 1
     }
 
     /// Цвет грани скалы с серединой в `center`.
@@ -217,7 +224,7 @@ impl Relief {
 
     /// Куда смотрит поверхность: по разнице высот соседних точек.
     pub fn normal(&self, x: usize, z: usize) -> Vec3 {
-        let last = POINTS - 1;
+        let last = self.points - 1;
         let (left, right) = (x.saturating_sub(1), (x + 1).min(last));
         let (back, front) = (z.saturating_sub(1), (z + 1).min(last));
         let slope_x =
@@ -230,11 +237,11 @@ impl Relief {
 
 /// Место точки сетки в мире (x, z).
 fn point(x: usize, z: usize) -> Vec2 {
-    Vec2::new(x as f32, z as f32) * STEP - MAP_LENGTH / 2.0
+    Vec2::new(x as f32, z as f32) * STEP
 }
 
 fn kind_at(map: &Map, place: Vec2) -> TileKind {
-    let tile = (place + MAP_LENGTH / 2.0) / TILE_SIZE;
+    let tile = place / TILE_SIZE;
     map.get(tile.x.floor() as i32, tile.y.floor() as i32)
         .map_or(TileKind::Water, |tile| tile.kind)
 }
@@ -387,14 +394,14 @@ fn combine(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::map::{Tile, generate};
+    use crate::world::map::{MAP_SIZE, Tile, generate};
 
     /// Любая клетка суши остаётся сушей, и её середина на своей высоте:
     /// там стоят постройки и ходят поселенцы.
     #[test]
     fn land_tiles_stay_dry_and_keep_their_height() {
         for seed in 1..=5 {
-            let map = generate(seed);
+            let map = generate(seed, Default::default());
             let relief = Relief::new(&map);
             for (x, z, tile) in map.land() {
                 if tile.kind == TileKind::Rock {
@@ -414,7 +421,7 @@ mod tests {
 
     #[test]
     fn open_sea_has_no_ground() {
-        let map = generate(1);
+        let map = generate(1, Default::default());
         let relief = Relief::new(&map);
         assert!(relief.height(0, 0) < -0.5);
     }
@@ -433,7 +440,11 @@ mod tests {
         });
         let relief = Relief::new(&map);
         let shoreline: Vec<usize> = (40..470)
-            .map(|z| (0..POINTS).find(|&x| relief.height(x, z) < 0.0).unwrap())
+            .map(|z| {
+                (0..relief.points)
+                    .find(|&x| relief.height(x, z) < 0.0)
+                    .unwrap()
+            })
             .collect();
         let edge = 64 * DETAIL;
         let nearest = shoreline.iter().min().unwrap();
@@ -446,7 +457,7 @@ mod tests {
     /// Пересчёт кусочка даёт то же самое, что и всей карты.
     #[test]
     fn local_update_matches_the_full_one() {
-        let mut map = generate(1);
+        let mut map = generate(1, Default::default());
         let mut relief = Relief::new(&map);
         let rocks: Vec<_> = map
             .tiles()
@@ -463,7 +474,7 @@ mod tests {
             }
         }
         let full = Relief::new(&map);
-        for index in 0..POINTS * POINTS {
+        for index in 0..relief.points * relief.points {
             assert!(
                 (relief.heights[index] - full.heights[index]).abs() < 1e-3,
                 "{index}"
@@ -497,7 +508,8 @@ mod tests {
             let points = (1..DETAIL).flat_map(|dz| (1..DETAIL).map(move |dx| (dx, dz)));
             let heights = points.map(|(dx, dz)| relief.height(x * DETAIL + dx, z * DETAIL + dz));
             let highest = heights.fold(0.0, f32::max) - PLAIN_HEIGHT;
-            if tile.kind == TileKind::Rock {
+            // По краю карты всегда море, скал там не бывает.
+            if tile.kind == TileKind::Rock && x.min(z) > 0 {
                 assert!(highest > 0.2, "{x} {z}: {highest}");
             } else if x.min(z) > 3 && x.max(z) < MAP_SIZE - 4 {
                 assert!(highest.abs() < 0.01, "{x} {z}: {highest}");

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     area::{SIDES, TilePos, offset},
-    map::{MAP_SIZE, Map, TileKind},
+    map::{Grid, Map, TileKind},
     picking::Aabb,
     scene::Object,
 };
@@ -26,7 +26,7 @@ use bridges::Shore;
 use rooms::Rooms;
 
 pub use design::{Design, Material, Structure};
-pub use light_mask::MASK_SIZE;
+pub use light_mask::MASK_DETAIL;
 pub use parts::open_door;
 pub use roofs::RoofGroup;
 pub use rooms::Room;
@@ -58,6 +58,9 @@ pub struct Structures {
     water: BTreeSet<TilePos>,
     #[serde(skip)]
     rooms: Rooms,
+    /// Размер карты.
+    #[serde(skip)]
+    grid: Grid,
 }
 
 impl Structures {
@@ -86,6 +89,7 @@ impl Structures {
 
     /// Запоминает, где скалы и вода. Нужно один раз для новой карты.
     pub fn set_ground(&mut self, map: &Map) {
+        self.grid = map.grid();
         let tiles = |fits: fn(TileKind) -> bool| {
             let tiles = map.tiles().filter(move |(.., tile)| fits(tile.kind));
             tiles.map(|(x, z, _)| (x as i32, z as i32)).collect()
@@ -188,6 +192,7 @@ impl Structures {
 
     pub fn update_rooms(&mut self) {
         self.rooms = Rooms::find(
+            self.grid,
             |tile| self.standing_design(tile),
             |tile| self.rocks.contains(&tile),
             |tile| self.roof(tile),
@@ -238,8 +243,7 @@ impl Structures {
 
     /// Что видно с моста в этой стороне.
     fn shore(&self, tile: TilePos, planned: impl Fn(TilePos) -> bool) -> Shore {
-        let map = 0..MAP_SIZE as i32;
-        let is_outside = !map.contains(&tile.0) || !map.contains(&tile.1);
+        let is_outside = self.grid.index(tile).is_none();
         if self.bridges.contains_key(&tile) || planned(tile) {
             Shore::Bridge
         } else if is_outside || self.water.contains(&tile) {

@@ -5,7 +5,7 @@ use crate::world::{
     scene::Scene,
     settlers::{Settler, SleepingPlace},
     structures::Structure,
-    work::{Job, Others, SEARCH_LIMIT, SEARCH_PAUSE},
+    work::{Job, Others, SEARCH_PAUSE},
 };
 
 use super::share;
@@ -30,7 +30,7 @@ impl Scene {
         if !is_sleepy && !needs.is_exhausted(&self.config) {
             return None;
         }
-        let path = |tile| self.path_to(settler, tile, SEARCH_LIMIT);
+        let path = |tile| self.path_to(settler, tile, self.search_limit());
         let is_free = |tile| !others.has_taken(Job::Sleep(tile));
 
         let structures = self.structures().iter();
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn settlers_survive_a_week_on_berries() {
         for seed in 1..4 {
-            let mut scene = Scene::generate(seed, Default::default());
+            let mut scene = Scene::generate(seed, Default::default(), Default::default());
             assert_eq!(scene.settlers.len(), scene.config.settlers.count);
             for day in 1..=7 {
                 live(&mut scene, 24.0);

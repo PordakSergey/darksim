@@ -47,7 +47,7 @@ use crate::{
     render::Renderer,
     save::{Moment, Saves, Slot, World},
     ui::{Anchor, Look, Panel, Rect, Ui, Widget},
-    world::{Activity, Camera, Item, Promotion, Ray, RoofView, Scene, Settler, Structure},
+    world::{Activity, Camera, Item, MapSize, Promotion, Ray, RoofView, Scene, Settler, Structure},
 };
 
 /// Если кадр длился дольше (например, окно таскали мышью), считаем, что прошло
@@ -121,7 +121,7 @@ impl App {
             seed,
             scene,
             camera,
-        } = world.unwrap_or_else(|| new_world(FIRST_SEED, config));
+        } = world.unwrap_or_else(|| new_world(FIRST_SEED, MapSize::default(), config));
         let settings = Settings::load();
         let audio = Audio::new(volume(&settings));
         let menu = Some(Menu::title(&saves));
@@ -273,12 +273,13 @@ impl App {
     /// Камера и всё, что движется в мире. Пока открыто меню, не вызывается.
     fn update_world(&mut self, mouse: Vec2, scroll: f32, dt: f32) {
         self.camera.rotate(mouse);
-        self.camera.zoom(scroll);
+        let map_length = self.scene.map.length();
+        self.camera.zoom(scroll, map_length);
         let direction = Vec2::new(
             self.input.axis(KeyCode::KeyD, KeyCode::KeyA),
             self.input.axis(KeyCode::KeyW, KeyCode::KeyS),
         );
-        self.camera.pan(direction, dt);
+        self.camera.pan(direction, dt, map_length);
 
         // Ветер, море и огонь живут и на паузе, как за главным меню.
         self.scene.wind.advance(dt);
@@ -321,11 +322,11 @@ impl App {
     }
 
     /// Начинает заново на следующей карте. Прежний мир можно вернуть из меню.
-    fn next_map(&mut self) -> Result<()> {
+    fn next_map(&mut self, size: MapSize) -> Result<()> {
         let kept = self.save(Slot::Previous);
         let seed = self.seed.wrapping_add(1);
-        log::info!("Карта: seed {seed}");
-        self.enter(new_world(seed, self.scene.config.clone()))?;
+        log::info!("Карта: seed {seed}, {size:?}");
+        self.enter(new_world(seed, size, self.scene.config.clone()))?;
         if kept {
             self.show_notice(vec![
                 "Новый мир. Прежний можно вернуть: Esc, «Вернуть прежний мир»".to_owned(),
@@ -335,11 +336,15 @@ impl App {
     }
 
     /// «Новая игра» в главном меню.
-    fn new_game(&mut self) -> Result<()> {
+    fn new_game(&mut self, size: MapSize) -> Result<()> {
         if self.title.as_ref().is_some_and(|title| title.is_played) {
-            return self.next_map();
+            return self.next_map(size);
         }
-        // За меню и так виден новый остров, в который ещё не играли.
+        // За меню виден новый остров, в который ещё не играли. Если размер
+        // подходит, в нём и начинаем.
+        if self.scene.map.side() != size.side() {
+            return self.enter(new_world(self.seed, size, self.scene.config.clone()));
+        }
         self.speed = Speed::default();
         self.title = None;
         self.menu = None;
@@ -857,7 +862,8 @@ impl App {
                 self.show_notice(vec![text.to_owned()]);
             }
             KeyCode::KeyN => {
-                if let Err(error) = self.next_map() {
+                let size = MapSize::of(self.scene.map.side());
+                if let Err(error) = self.next_map(size) {
                     self.fail(event_loop, error);
                 }
             }
@@ -934,8 +940,8 @@ impl App {
                 self.menu = None;
                 self.save_by_hand();
             }
-            Outcome::NewGame => {
-                if let Err(error) = self.new_game() {
+            Outcome::NewGame(size) => {
+                if let Err(error) = self.new_game(size) {
                     self.fail(event_loop, error);
                 }
             }
@@ -1008,8 +1014,10 @@ fn volume(settings: &Settings) -> Volume {
     }
 }
 
-fn new_world(seed: i32, config: Arc<Config>) -> World {
-    let scene = Scene::generate(seed, config);
+fn new_world(seed: i32, size: MapSize, config: Arc<Config>) -> World {
+    let started = Instant::now();
+    let scene = Scene::generate(seed, size, config);
+    log::debug!("Карта {size:?} создана за {:.1?}", started.elapsed());
     let mut camera = Camera::new();
     if let Some(settler) = scene.settlers.first() {
         camera.look_at(settler.place());

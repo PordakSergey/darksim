@@ -1,22 +1,21 @@
 //! Расстояние от воды до берега. По нему вода решает, где мелко и где пена.
 
 use super::{
-    MAP_SIZE, TILE_SIZE, WATER_LEVEL,
+    TILE_SIZE, WATER_LEVEL,
     relief::{DETAIL, Relief, spread_distance},
 };
 
-/// Сторона всей карты расстояний: по точке на каждый шаг рельефа.
-pub const SHORE_SIZE: usize = MAP_SIZE * DETAIL;
 /// Дальше этого расстояния (метры) всё считается открытым морем.
 /// Совпадает с SHORE_RANGE в `shaders/water.frag`.
 pub const SHORE_RANGE: f32 = 8.0;
 
-/// Строка за строкой: 0 у берега и на суше, 255 на расстоянии `SHORE_RANGE`.
+/// По точке на каждый шаг рельефа, строка за строкой: 0 у берега и на суше, 255 на расстоянии `SHORE_RANGE`.
 pub fn shore_distance(relief: &Relief) -> Vec<u8> {
+    let size = relief.steps();
     let step = TILE_SIZE / DETAIL as f32;
-    let mut distance: Vec<f32> = (0..SHORE_SIZE * SHORE_SIZE)
+    let mut distance: Vec<f32> = (0..size * size)
         .map(|index| {
-            let (x, z) = (index % SHORE_SIZE, index / SHORE_SIZE);
+            let (x, z) = (index % size, index / size);
             // Середина между четырьмя точками рельефа.
             let height = [(0, 0), (1, 0), (0, 1), (1, 1)]
                 .map(|(dx, dz)| relief.height(x + dx, z + dz))
@@ -30,7 +29,7 @@ pub fn shore_distance(relief: &Relief) -> Vec<u8> {
             }
         })
         .collect();
-    spread_distance(&mut distance, SHORE_SIZE, step);
+    spread_distance(&mut distance, size, step);
     distance
         .into_iter()
         .map(|meters| (meters / SHORE_RANGE * 255.0).round() as u8)
@@ -40,7 +39,7 @@ pub fn shore_distance(relief: &Relief) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::map::{Map, Tile, TileKind};
+    use crate::world::map::{MAP_SIZE, Map, Tile, TileKind};
 
     #[test]
     fn distance_grows_away_from_the_island() {
@@ -58,7 +57,7 @@ mod tests {
         });
         let shore = shore_distance(&Relief::new(&map));
         let meters = |x: usize, z: usize| {
-            let point = shore[(z * DETAIL + 2) * SHORE_SIZE + x * DETAIL + 2];
+            let point = shore[(z * DETAIL + 2) * MAP_SIZE * DETAIL + x * DETAIL + 2];
             f32::from(point) / 255.0 * SHORE_RANGE
         };
         assert_eq!(meters(60, 60), 0.0);

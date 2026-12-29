@@ -1,10 +1,12 @@
 //! Карта: квадратная сетка клеток (тайлов).
 
 mod generator;
+mod grid;
 mod relief;
 mod rivers;
 mod rocks;
 mod shore;
+mod size;
 mod waters;
 
 use std::sync::OnceLock;
@@ -19,16 +21,18 @@ use super::{
 };
 
 pub use generator::generate;
+pub use grid::Grid;
 pub use relief::{CHANGE_RADIUS, DETAIL, Relief};
-pub use shore::{SHORE_SIZE, shore_distance};
+pub use shore::shore_distance;
+pub use size::MapSize;
 pub use waters::{WaterInfo, Waters};
 
-/// Сколько клеток вдоль стороны карты.
-pub const MAP_SIZE: usize = 128;
-/// Сторона клетки, метры.
+/// Сторона карты в тестах, в клетках. В игре размер у каждой карты свой.
+#[cfg(test)]
+pub const MAP_SIZE: usize = 192;
+/// Сторона клетки, метры. Угол карты в точке (0, 0), поэтому целая часть
+/// координаты это номер клетки, какого бы размера ни была карта.
 pub const TILE_SIZE: f32 = 1.0;
-/// Длина стороны карты, метры. Центр карты в точке (0, 0).
-pub const MAP_LENGTH: f32 = MAP_SIZE as f32 * TILE_SIZE;
 
 /// Высота поверхности воды.
 pub const WATER_LEVEL: f32 = 0.0;
@@ -87,13 +91,28 @@ pub struct Tile {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(from = "MapFile")]
 pub struct Map {
-    /// Клетки подряд, строка за строкой: номер клетки (x, z) равен z * MAP_SIZE + x.
+    /// Клетки подряд, строка за строкой (см. `Grid`).
     /// Один сплошной массив быстрее, чем массив массивов.
     tiles: Vec<Tile>,
+    #[serde(skip)]
+    grid: Grid,
     /// Считается по клеткам при первом вопросе (см. `waters`).
     #[serde(skip)]
     waters: OnceLock<Waters>,
+}
+
+/// Карта в сохранении: размер в нём не записан, он виден по числу клеток.
+#[derive(Deserialize)]
+struct MapFile {
+    tiles: Vec<Tile>,
+}
+
+impl From<MapFile> for Map {
+    fn from(file: MapFile) -> Self {
+        Self::from_tiles(file.tiles)
+    }
 }
 
 impl Map {
@@ -108,9 +127,24 @@ impl Map {
 
     fn from_tiles(tiles: Vec<Tile>) -> Self {
         Self {
+            grid: Grid::new(tiles.len().isqrt()),
             tiles,
             waters: OnceLock::new(),
         }
+    }
+
+    pub fn grid(&self) -> Grid {
+        self.grid
+    }
+
+    /// Клеток вдоль стороны карты.
+    pub fn side(&self) -> usize {
+        self.grid.side()
+    }
+
+    /// Длина стороны карты, метры.
+    pub fn length(&self) -> f32 {
+        self.side() as f32 * TILE_SIZE
     }
 
     /// Где море, где озеро, а где река.
@@ -120,10 +154,9 @@ impl Map {
 
     /// Все клетки вместе с координатами (x, z).
     pub fn tiles(&self) -> impl Iterator<Item = (usize, usize, Tile)> {
-        self.tiles
-            .iter()
-            .enumerate()
-            .map(|(index, &tile)| (index % MAP_SIZE, index / MAP_SIZE, tile))
+        let side = self.side();
+        let tiles = self.tiles.iter().enumerate();
+        tiles.map(move |(index, &tile)| (index % side, index / side, tile))
     }
 
     /// То же, но только там, где можно стоять: суша и броды. Воду рисует одна общая плоскость.
@@ -133,23 +166,23 @@ impl Map {
 
     /// Клетка по координатам. `None` за краем карты.
     pub fn get(&self, x: i32, z: i32) -> Option<Tile> {
-        let size = MAP_SIZE as i32;
-        let inside = (0..size).contains(&x) && (0..size).contains(&z);
-        inside.then(|| self.tiles[(z * size + x) as usize])
+        self.grid.index((x, z)).map(|index| self.tiles[index])
     }
 
-    /// Все ли клетки на месте. Неполной карта бывает только в чужом файле.
+    /// Квадратная ли карта и разумного ли размера. Другой она бывает только в
+    /// испорченном файле.
     pub fn is_complete(&self) -> bool {
-        self.tiles.len() == MAP_SIZE * MAP_SIZE
+        self.tiles.len() == self.grid.len() && size::SIDES.contains(&self.side())
     }
 
     /// Меняет клетку. За краем карты ничего не делает.
     pub fn set(&mut self, (x, z): TilePos, tile: Tile) {
-        if let Some(old) = self.get(x, z) {
+        if let Some(index) = self.grid.index((x, z)) {
+            let old = self.tiles[index];
             if old.kind.is_wet() || tile.kind.is_wet() {
                 self.waters = OnceLock::new();
             }
-            self.tiles[z as usize * MAP_SIZE + x as usize] = tile;
+            self.tiles[index] = tile;
         }
     }
 
@@ -172,7 +205,7 @@ impl Map {
 
 /// Угол клетки с наименьшими координатами в мире, на высоте 0.
 pub fn tile_corner(x: i32, z: i32) -> Vec3 {
-    Vec3::new(x as f32, 0.0, z as f32) * TILE_SIZE - Vec3::new(MAP_LENGTH, 0.0, MAP_LENGTH) / 2.0
+    Vec3::new(x as f32, 0.0, z as f32) * TILE_SIZE
 }
 
 /// Середина клетки в мире, на высоте 0.
@@ -182,7 +215,7 @@ pub fn tile_center(x: i32, z: i32) -> Vec3 {
 
 /// Обратный перевод: точка мира в координатах клеток. Целая часть: номер клетки.
 pub fn to_tile_space(point: Vec3) -> Vec2 {
-    (Vec2::new(point.x, point.z) + MAP_LENGTH / 2.0) / TILE_SIZE
+    Vec2::new(point.x, point.z) / TILE_SIZE
 }
 
 /// Место клетки в мире: прямоугольный столбик.
@@ -204,13 +237,10 @@ mod tests {
             kind: TileKind::Grass,
             height: 0.3,
         };
-        let half = MAP_LENGTH / 2.0;
-        assert_eq!(
-            tile_box(0, 0, tile).min,
-            Vec3::new(-half, TILE_BOTTOM, -half)
-        );
+        let length = MAP_SIZE as f32 * TILE_SIZE;
+        assert_eq!(tile_box(0, 0, tile).min, Vec3::new(0.0, TILE_BOTTOM, 0.0));
         let last = tile_box(MAP_SIZE - 1, MAP_SIZE - 1, tile);
-        assert_eq!(last.max, Vec3::new(half, 0.3, half));
+        assert_eq!(last.max, Vec3::new(length, 0.3, length));
     }
 
     #[test]
@@ -225,7 +255,7 @@ mod tests {
             height: 1.0,
         });
         let down = |x| Ray {
-            origin: Vec3::new(x, 11.0, 0.5),
+            origin: Vec3::new(MAP_SIZE as f32 / 2.0 + x, 11.0, 0.5),
             direction: Vec3::NEG_Y,
         };
         assert_eq!(map.raycast(down(5.5)), Some(10.0));

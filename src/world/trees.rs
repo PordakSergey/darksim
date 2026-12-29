@@ -129,7 +129,7 @@ fn choose_kind(groves: &Groves, seed: i32, x: usize, z: usize) -> MeshKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::map::{MAP_LENGTH, MAP_SIZE, generate};
+    use crate::world::map::{MAP_SIZE, generate};
 
     const KINDS: [MeshKind; 10] = [
         MeshKind::Spruce,
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn forests_are_mixed_on_every_map() {
         for seed in 1..=8 {
-            let trees = plant(&generate(seed), seed);
+            let trees = plant(&generate(seed, Default::default()), seed);
             let share = |kinds: &[MeshKind]| {
                 let count = trees.iter().filter(|tree| kinds.contains(&tree.mesh));
                 count.count() as f32 / trees.len() as f32
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn trees_grow_only_in_forest() {
-        let map = generate(1);
+        let map = generate(1, Default::default());
         let trees = plant(&map, 1);
         for kind in KINDS {
             assert!(trees.iter().any(|tree| tree.mesh == kind), "нет {kind:?}");
@@ -182,7 +182,7 @@ mod tests {
         let tiles: Vec<_> = map.tiles().collect();
         for tree in trees {
             let position = tree.transform.w_axis;
-            let index = |v: f32| ((v + MAP_LENGTH / 2.0) / TILE_SIZE) as usize;
+            let index = |v: f32| (v / TILE_SIZE) as usize;
             let (.., tile) = tiles[index(position.z) * MAP_SIZE + index(position.x)];
             assert_eq!(tile.kind, TileKind::Forest);
         }

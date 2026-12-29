@@ -84,7 +84,7 @@ mod tests {
     fn click_finds_the_settler_and_the_text_fits() {
         let mut config = Config::default();
         config.settlers.count = crate::world::NAMES.len();
-        let mut scene = Scene::generate(1, config.into());
+        let mut scene = Scene::generate(1, Default::default(), config.into());
         let rows = widgets(&scene, None, CELL, SCREEN);
         assert_eq!(rows.len(), scene.settlers.len());
         for (index, row) in rows.iter().enumerate() {

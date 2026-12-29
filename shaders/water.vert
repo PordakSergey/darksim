@@ -10,7 +10,7 @@ layout(location = 0) out vec3 out_position;
 layout(location = 1) out float out_distance;
 
 // Море продолжается далеко за край карты, чтобы не было видно, где оно кончается.
-const float HALF_LENGTH = 500.0;
+const float HALF_LENGTH = 1200.0;
 
 const vec2 CORNERS[6] = vec2[](
     vec2(-1, -1), vec2(1, -1), vec2(1, 1),
@@ -18,7 +18,7 @@ const vec2 CORNERS[6] = vec2[](
 );
 
 void main() {
-    vec2 corner = CORNERS[gl_VertexIndex] * HALF_LENGTH;
+    vec2 corner = globals.camera.xz + CORNERS[gl_VertexIndex] * HALF_LENGTH;
     // Море медленно дышит. На пологом пляже даже пара сантиметров заметно
     // двигает кромку воды.
     float swell = 0.022 * sin(globals.camera.w * 0.75);

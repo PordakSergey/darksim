@@ -3,7 +3,7 @@
 use super::{Design, Material, Structure};
 use crate::world::{
     area::{SIDES, TilePos, offset},
-    map::MAP_SIZE,
+    map::Grid,
 };
 
 /// Замкнутая комната.
@@ -32,6 +32,7 @@ pub struct Rooms {
     rooms: Vec<Room>,
     /// Номер комнаты для каждой клетки карты. Пусто, пока ничего не построено.
     by_tile: Vec<Option<usize>>,
+    grid: Grid,
 }
 
 impl Rooms {
@@ -41,20 +42,22 @@ impl Rooms {
     /// `design_at`: что стоит в клетке, `is_rock`: скала ли там. Скала держит комнату
     /// наравне со стеной, но долина среди скал без единой стены это не комната.
     pub fn find(
+        grid: Grid,
         design_at: impl Fn(TilePos) -> Option<Design>,
         is_rock: impl Fn(TilePos) -> bool,
         roof: impl Fn(TilePos) -> Option<Material>,
     ) -> Self {
         let at = |tile| design_at(tile).map(|design| design.structure);
         let is_built = |tile| at(tile).is_some_and(Structure::is_barrier);
-        let count = MAP_SIZE * MAP_SIZE;
+        let count = grid.len();
         // Клетки, куда заливка не пойдёт: сначала преграды, потом и всё залитое.
         let mut closed: Vec<bool> = (0..count)
-            .map(|i| is_built(position(i)) || is_rock(position(i)))
+            .map(|i| is_built(grid.tile(i)) || is_rock(grid.tile(i)))
             .collect();
         let mut found = Self {
             rooms: Vec::new(),
             by_tile: vec![None; count],
+            grid,
         };
 
         for start in 0..count {
@@ -62,7 +65,7 @@ impl Rooms {
                 continue;
             }
             closed[start] = true;
-            let mut tiles = vec![position(start)];
+            let mut tiles = vec![grid.tile(start)];
             let mut doors = Vec::new();
             let mut is_outdoors = false;
             let mut walls = Walls::default();
@@ -81,7 +84,7 @@ impl Rooms {
                         _ if is_rock(neighbour) => walls.rock += 1,
                         _ => {}
                     }
-                    let Some(index) = index(neighbour) else {
+                    let Some(index) = grid.index(neighbour) else {
                         is_outdoors = true;
                         continue;
                     };
@@ -96,7 +99,7 @@ impl Rooms {
             }
             if walls.wood + walls.stone > 0 && !is_outdoors {
                 for &tile in &tiles {
-                    if let Some(index) = index(tile) {
+                    if let Some(index) = grid.index(tile) {
                         found.by_tile[index] = Some(found.rooms.len());
                     }
                 }
@@ -131,19 +134,9 @@ impl Rooms {
     }
 
     pub fn at(&self, tile: TilePos) -> Option<&Room> {
-        let number = *self.by_tile.get(index(tile)?)?;
+        let number = *self.by_tile.get(self.grid.index(tile)?)?;
         self.rooms.get(number?)
     }
-}
-
-fn position(index: usize) -> TilePos {
-    ((index % MAP_SIZE) as i32, (index / MAP_SIZE) as i32)
-}
-
-/// `None` за краем карты.
-fn index((x, z): TilePos) -> Option<usize> {
-    let size = MAP_SIZE as i32;
-    ((0..size).contains(&x) && (0..size).contains(&z)).then(|| (z * size + x) as usize)
 }
 
 #[cfg(test)]
@@ -169,7 +162,12 @@ mod tests {
                 is_wall(tile).then_some(Structure::Wall)
             }
         };
-        Rooms::find(|tile| at(tile).map(Design::from), |_| false, |_| None)
+        Rooms::find(
+            Grid::default(),
+            |tile| at(tile).map(Design::from),
+            |_| false,
+            |_| None,
+        )
     }
 
     #[test]
@@ -205,11 +203,15 @@ mod tests {
             is_mountain && !cave.contains(tile) && !valley.contains(tile) && !is_path
         };
         let with_door = |tile| (tile == entrance).then_some(Design::from(Structure::Door));
-        let rooms = Rooms::find(with_door, is_rock, |_| None);
+        let rooms = Rooms::find(Grid::default(), with_door, is_rock, |_| None);
         assert_eq!(rooms.rooms.len(), 1);
         let room = rooms.at((21, 21)).unwrap();
         assert_eq!((room.tiles.len(), room.doors), (9, 1));
         assert_eq!((room.walls.wood, room.walls.rock), (1, 11));
-        assert!(Rooms::find(|_| None, is_rock, |_| None).rooms.is_empty());
+        assert!(
+            Rooms::find(Grid::default(), |_| None, is_rock, |_| None)
+                .rooms
+                .is_empty()
+        );
     }
 }

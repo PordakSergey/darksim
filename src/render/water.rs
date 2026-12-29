@@ -15,7 +15,7 @@ use super::{
     map_texture::MapTexture,
     pipeline::{Blend, Pipeline, PipelineDesc},
 };
-use crate::world::map::{MAP_SIZE, Map, Relief, SHORE_SIZE, WaterInfo, shore_distance};
+use crate::world::map::{Map, Relief, WaterInfo, shore_distance};
 
 const VERTEX_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/water.vert.spv"));
 const FRAGMENT_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/water.frag.spv"));
@@ -38,13 +38,11 @@ impl Water {
         pool: vk::CommandPool,
         scene_layout: vk::DescriptorSetLayout,
     ) -> Result<Self> {
-        let shore = MapTexture::new(ctx, pool, "расстояние до берега", SHORE_SIZE)?;
+        let shore = MapTexture::new(ctx, pool, "расстояние до берега")?;
         let fragment = vk::ShaderStageFlags::FRAGMENT;
-        let kinds = MapTexture::with_channels(ctx, pool, "вид воды", MAP_SIZE, 4)?;
+        let kinds = MapTexture::with_channels(ctx, pool, "вид воды", 4)?;
         let set_layout = descriptors::create_layout(ctx, &[(TEXTURE, fragment); 3])?;
         let (descriptor_pool, sets) = descriptors::create_sets(ctx, set_layout, &[TEXTURE; 3], 1)?;
-        descriptors::write_texture(ctx, sets[0], 2, kinds.image.views[0], kinds.sampler);
-        descriptors::write_texture(ctx, sets[0], 1, shore.image.views[0], shore.sampler);
         let pipeline = Pipeline::new(
             ctx,
             &PipelineDesc {
@@ -60,23 +58,37 @@ impl Water {
                 push: None,
             },
         )?;
-        Ok(Self {
+        let water = Self {
             shore,
             kinds,
             set_layout,
             pool: descriptor_pool,
             set: sets[0],
             pipeline,
-        })
+        };
+        water.write_textures(ctx);
+        Ok(water)
     }
 
+    fn write_textures(&self, ctx: &Context) {
+        for (binding, texture) in [(1, &self.shore), (2, &self.kinds)] {
+            let view = texture.image.views[0];
+            descriptors::write_texture(ctx, self.set, binding, view, texture.sampler);
+        }
+    }
+
+    /// Видеокарта не должна рисовать в этот момент.
     pub fn set_map(
-        &self,
+        &mut self,
         ctx: &mut Context,
         pool: vk::CommandPool,
         map: &Map,
         relief: &Relief,
     ) -> Result<()> {
+        let is_new = self.shore.resize(ctx, pool, relief.steps())?;
+        if self.kinds.resize(ctx, pool, map.side())? || is_new {
+            self.write_textures(ctx);
+        }
         let kinds: Vec<u8> = map.waters().info().iter().flat_map(pack).collect();
         self.kinds.write(ctx, pool, &kinds)?;
         self.shore.write(ctx, pool, &shore_distance(relief))

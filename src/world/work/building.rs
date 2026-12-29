@@ -1,6 +1,6 @@
 //! Стройка: принести материал и построить по чертежу.
 
-use super::{Job, Others, SEARCH_LIMIT};
+use super::{Job, Others};
 use crate::world::{
     area::{SIDES, TilePos, offset},
     blueprints::Site,
@@ -34,7 +34,7 @@ impl Scene {
             let free = sites.iter().filter(|&&site| !others.has_taken(job(site)));
             let tiles = free.map(|&site| (site.tile, site));
             let (site, path) = self.nearest(settler, tiles, |tile| {
-                self.path_beside(settler, tile, SEARCH_LIMIT)
+                self.path_beside(settler, tile, self.search_limit())
             })?;
             Some((job(site), path))
         };
@@ -62,7 +62,7 @@ impl Scene {
             let piles = self.piles().of(item).map(|tile| (tile, tile));
             let piles = piles.filter(|&(tile, _)| !others.has_taken(Job::Fetch(tile)));
             let (tile, path) = self.nearest(settler, piles, |tile| {
-                self.path_to(settler, tile, SEARCH_LIMIT)
+                self.path_to(settler, tile, self.search_limit())
             })?;
             Some((Job::Fetch(tile), path))
         })
@@ -298,7 +298,7 @@ mod tests {
     /// За это время поселенец успевает проголодаться и поспать на земле.
     #[test]
     fn whole_house_gets_built_on_a_real_map() {
-        let mut scene = Scene::generate(1, Default::default());
+        let mut scene = Scene::generate(1, Default::default(), Default::default());
         scene.execute(Plan::Chop(Area::between((56, 55), (61, 60))));
         let area = Area::between((66, 58), (70, 62));
         scene.execute(Plan::walls(area));

@@ -192,6 +192,10 @@ impl Settler {
         }
     }
 
+    pub(in crate::world) fn shift(&mut self, by: Vec3) {
+        self.position += flat(by);
+    }
+
     pub fn tile(&self) -> TilePos {
         let tile = to_tile_space(self.place()).floor();
         (tile.x as i32, tile.y as i32)

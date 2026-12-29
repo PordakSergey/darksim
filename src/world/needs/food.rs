@@ -5,7 +5,7 @@ use crate::world::{
     map::tile_center,
     scene::Scene,
     settlers::Settler,
-    work::{Job, Others, SEARCH_LIMIT},
+    work::{Job, Others},
 };
 
 use super::share;
@@ -31,7 +31,7 @@ impl Scene {
             !others.has_taken(Job::Eat(tile)) && !others.has_taken(Job::Gather(tile))
         });
         let (tile, path) = self.nearest(settler, free, |tile| {
-            self.path_beside(settler, tile, SEARCH_LIMIT)
+            self.path_beside(settler, tile, self.search_limit())
         })?;
         Some((Job::Eat(tile), path))
     }

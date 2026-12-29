@@ -37,6 +37,7 @@ pub struct Globals {
     /// насколько молодая. Всё от 0 до 1.
     weather: [f32; 4],
     /// Насколько сильно идёт дождь, мокра земля и выгорела трава. От 0 до 1.
+    /// Четвёртое число: как далеко отъезжает камера, по нему считается туман.
     climate: [f32; 4],
     /// Кольцо вокруг выбранного: середина и радиус, 0 если его нет.
     selection: [f32; 4],
@@ -57,6 +58,7 @@ impl Globals {
             camera.target(),
             camera.distance(),
             shadow_size,
+            scene.map.length(),
         );
 
         let mut lights = [GpuLight::zeroed(); MAX_LIGHTS];
@@ -80,7 +82,7 @@ impl Globals {
                 scene.weather.rain,
                 scene.weather.wet,
                 scene.weather.dry,
-                0.0,
+                Camera::max_distance(scene.map.length()),
             ],
             selection: scene
                 .selection_ring()
@@ -144,7 +146,7 @@ mod tests {
     #[test]
     fn mirror_keeps_the_water_level_in_place() {
         let globals = Globals::new(
-            &Scene::generate(1, Default::default()),
+            &Scene::generate(1, Default::default(), Default::default()),
             &Camera::new(),
             1.5,
             4096,
@@ -162,7 +164,7 @@ mod tests {
     #[test]
     fn cursed_trees_become_lights() {
         let globals = Globals::new(
-            &Scene::generate(1, Default::default()),
+            &Scene::generate(1, Default::default(), Default::default()),
             &Camera::new(),
             1.0,
             4096,

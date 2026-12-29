@@ -32,6 +32,12 @@ pub struct FallingTree {
     age: f32,
 }
 
+impl FallingTree {
+    pub(super) fn shift(&mut self, shift: Mat4) {
+        self.object.transform = shift * self.object.transform;
+    }
+}
+
 impl Scene {
     pub(super) fn chop(&mut self, settler: &mut Settler, tile: TilePos, dt: f32) {
         if settler.is_walking() {

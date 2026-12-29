@@ -51,7 +51,7 @@ float ground_grain() {
 // Помечена ли клетка скалы. Значение совпадает с MINE_MARK в src/world/scene.rs.
 bool is_marked_rock() {
     ivec2 size = textureSize(cover_map, 0);
-    ivec2 tile = clamp(ivec2(floor(in_position.xz)) + size / 2, ivec2(0), size - 1);
+    ivec2 tile = clamp(ivec2(floor(in_position.xz)), ivec2(0), size - 1);
     return abs(texelFetch(cover_map, tile, 0).r * 255.0 - 100.0) < 1.0;
 }
 
@@ -202,6 +202,6 @@ void main() {
         color = mix(color, clamp(light, vec3(0.55), vec3(0.95)), ring.x);
     }
 
-    float fog = smoothstep(FOG_START, FOG_END, in_distance);
+    float fog = fog_amount(in_distance);
     out_color = vec4(mix(color, globals.fog_color.rgb, fog), glow * (1.0 - fog));
 }

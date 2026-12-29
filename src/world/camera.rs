@@ -15,18 +15,18 @@ use glam::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{map::MAP_LENGTH, picking::Ray};
+use super::picking::Ray;
 
 const FOV_Y: f32 = 50.0_f32.to_radians();
 const NEAR: f32 = 0.1;
-const FAR: f32 = 500.0;
+/// Хватает и на самую большую карту.
+const FAR: f32 = 900.0;
 
 /// Наклон вниз. Меньше 90°: у взгляда строго вниз нет направления «вверх»,
 /// и матрица вида перестала бы существовать.
 const MIN_TILT: f32 = 20.0_f32.to_radians();
 const MAX_TILT: f32 = 85.0_f32.to_radians();
 const MIN_DISTANCE: f32 = 6.0;
-const MAX_DISTANCE: f32 = 160.0;
 
 /// Скорость в долях расстояния: издалека камера движется быстрее,
 /// и на экране скорость выглядит одинаковой.
@@ -48,6 +48,12 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Дальше этого камера не отъезжает: остров как раз помещается на экран.
+    /// `map_length`: длина стороны карты, метры.
+    pub fn max_distance(map_length: f32) -> f32 {
+        40.0 + 0.94 * map_length
+    }
+
     pub fn new() -> Self {
         Self {
             target: Vec3::ZERO,
@@ -98,6 +104,11 @@ impl Camera {
         self.target - self.forward() * self.distance
     }
 
+    /// Мир сдвинулся, и камера вместе с ним.
+    pub fn shift(&mut self, by: Vec3) {
+        self.target += by;
+    }
+
     /// Наводит камеру на точку.
     pub fn look_at(&mut self, point: Vec3) {
         self.target = point.with_y(0.0);
@@ -105,7 +116,7 @@ impl Camera {
 
     /// Двигает камеру вдоль земли. `direction`: x вправо, y вперёд.
     /// `dt` (секунды с прошлого кадра) делает скорость независимой от FPS.
-    pub fn pan(&mut self, direction: Vec2, dt: f32) {
+    pub fn pan(&mut self, direction: Vec2, dt: f32, map_length: f32) {
         let (sin, cos) = self.yaw.sin_cos();
         let forward = Vec3::new(sin, 0.0, -cos);
         // Нормализация: иначе по диагонали камера двигалась бы быстрее.
@@ -113,8 +124,8 @@ impl Camera {
         self.target += movement * self.distance * PAN_SPEED * dt;
 
         // Не даём улететь за край карты.
-        let edge = Vec3::new(MAP_LENGTH, 0.0, MAP_LENGTH) / 2.0;
-        self.target = self.target.clamp(-edge, edge);
+        let edge = Vec3::new(map_length, 0.0, map_length);
+        self.target = self.target.clamp(Vec3::ZERO, edge);
     }
 
     /// Поворачивает камеру вокруг точки на земле (y мыши растёт вниз).
@@ -124,8 +135,9 @@ impl Camera {
     }
 
     /// Приближает (`steps` > 0) или отдаляет камеру.
-    pub fn zoom(&mut self, steps: f32) {
-        self.distance = (self.distance * ZOOM_STEP.powf(steps)).clamp(MIN_DISTANCE, MAX_DISTANCE);
+    pub fn zoom(&mut self, steps: f32, map_length: f32) {
+        let furthest = Self::max_distance(map_length);
+        self.distance = (self.distance * ZOOM_STEP.powf(steps)).clamp(MIN_DISTANCE, furthest);
     }
 
     /// Матрица, переводящая точку мира в координаты экрана.
@@ -159,10 +171,18 @@ mod tests {
     use super::*;
 
     const ASPECT: f32 = 16.0 / 9.0;
+    const LENGTH: f32 = 192.0;
+    const MIDDLE: Vec3 = Vec3::new(96.0, 0.0, 96.0);
+
+    fn in_the_middle() -> Camera {
+        let mut camera = Camera::new();
+        camera.look_at(MIDDLE);
+        camera
+    }
 
     #[test]
     fn looks_down_at_target() {
-        let camera = Camera::new();
+        let camera = in_the_middle();
         assert!(camera.position().y > 0.0);
         let center = camera.view_projection(ASPECT).project_point3(camera.target);
         assert!(center.truncate().length() < 1e-4);
@@ -171,37 +191,40 @@ mod tests {
 
     #[test]
     fn pan_follows_yaw_and_stays_on_the_ground() {
-        let mut camera = Camera::new();
-        camera.pan(Vec2::Y, 0.1);
-        assert!(camera.target.z < 0.0 && camera.target.x.abs() < 1e-5);
+        let mut camera = in_the_middle();
+        camera.pan(Vec2::Y, 0.1, LENGTH);
+        assert!(camera.target.z < MIDDLE.z && (camera.target.x - MIDDLE.x).abs() < 1e-5);
 
         // После поворота на 90° вправо «вперёд» означает +X.
-        let mut camera = Camera::new();
+        let mut camera = in_the_middle();
         camera.yaw = 90.0_f32.to_radians();
-        camera.pan(Vec2::Y, 0.1);
-        assert!(camera.target.x > 0.0 && camera.target.z.abs() < 1e-5);
+        camera.pan(Vec2::Y, 0.1, LENGTH);
+        assert!(camera.target.x > MIDDLE.x && (camera.target.z - MIDDLE.z).abs() < 1e-5);
 
-        camera.pan(Vec2::Y, 1000.0);
-        assert_eq!(camera.target.x, MAP_LENGTH / 2.0);
+        camera.pan(Vec2::Y, 1000.0, LENGTH);
+        assert_eq!(camera.target.x, LENGTH);
         assert_eq!(camera.target.y, 0.0);
     }
 
     #[test]
     fn diagonal_is_not_faster() {
-        let (mut straight, mut diagonal) = (Camera::new(), Camera::new());
-        straight.pan(Vec2::X, 0.1);
-        diagonal.pan(Vec2::ONE, 0.1);
-        assert!((straight.target.length() - diagonal.target.length()).abs() < 1e-4);
+        let (mut straight, mut diagonal) = (in_the_middle(), in_the_middle());
+        straight.pan(Vec2::X, 0.1, LENGTH);
+        diagonal.pan(Vec2::ONE, 0.1, LENGTH);
+        assert!((straight.target.distance(MIDDLE) - diagonal.target.distance(MIDDLE)).abs() < 1e-4);
     }
 
     #[test]
     fn zoom_and_tilt_are_limited() {
-        let mut camera = Camera::new();
+        let mut camera = in_the_middle();
         let start = camera.distance;
-        camera.zoom(1.0);
+        camera.zoom(1.0, LENGTH);
         assert!(camera.distance < start);
-        for (steps, limit) in [(1000.0, MIN_DISTANCE), (-1000.0, MAX_DISTANCE)] {
-            camera.zoom(steps);
+        for (steps, limit) in [
+            (1000.0, MIN_DISTANCE),
+            (-1000.0, Camera::max_distance(LENGTH)),
+        ] {
+            camera.zoom(steps, LENGTH);
             assert_eq!(camera.distance, limit);
         }
         for (mouse_y, limit) in [(1e6, MAX_TILT), (-1e6, MIN_TILT)] {
@@ -214,13 +237,13 @@ mod tests {
     /// Луч должен проходить через ту точку, которую мы видим под курсором.
     #[test]
     fn ray_matches_projection() {
-        let mut camera = Camera::new();
+        let mut camera = in_the_middle();
         camera.rotate(Vec2::new(300.0, -70.0));
-        camera.pan(Vec2::new(1.0, 0.5), 0.2);
+        camera.pan(Vec2::new(1.0, 0.5), 0.2, LENGTH);
         for point in [
-            Vec3::new(3.0, 1.0, -4.0),
-            Vec3::new(-8.0, 0.0, 5.0),
-            Vec3::new(10.0, 2.0, 9.0),
+            MIDDLE + Vec3::new(3.0, 1.0, -4.0),
+            MIDDLE + Vec3::new(-8.0, 0.0, 5.0),
+            MIDDLE + Vec3::new(10.0, 2.0, 9.0),
         ] {
             let screen = camera.view_projection(ASPECT).project_point3(point);
             let ray = camera.ray(screen.truncate(), ASPECT);

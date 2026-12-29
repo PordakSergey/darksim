@@ -16,6 +16,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow, ensure};
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -84,6 +85,7 @@ pub struct World {
 #[derive(Serialize)]
 struct BodyRef<'a> {
     seed: i32,
+    from_corner: bool,
     camera: &'a Camera,
     scene: &'a Scene,
 }
@@ -91,6 +93,9 @@ struct BodyRef<'a> {
 #[derive(Deserialize)]
 struct Body {
     seed: i32,
+    /// Раньше точка (0, 0) была в середине карты, теперь она в углу.
+    #[serde(default)]
+    from_corner: bool,
     camera: Camera,
     scene: Scene,
 }
@@ -194,6 +199,7 @@ fn to_text(seed: i32, scene: &Scene, camera: &Camera) -> Result<String> {
     };
     let body = BodyRef {
         seed,
+        from_corner: true,
         camera,
         scene,
     };
@@ -214,11 +220,18 @@ fn from_text(text: &str, config: Arc<Config>) -> Result<World> {
     );
     let body: Body = serde_json::from_str(body).context("файл повреждён")?;
     let mut scene = body.scene;
+    let mut camera = body.camera;
+    if !body.from_corner {
+        let half = scene.map.length() / 2.0;
+        let shift = Vec3::new(half, 0.0, half);
+        scene.shift(shift);
+        camera.shift(shift);
+    }
     scene.restore(config)?;
     Ok(World {
         seed: body.seed,
         scene,
-        camera: body.camera,
+        camera,
     })
 }
 
@@ -237,11 +250,11 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{Area, Duty, Plan, SettlerId, Structure};
+    use crate::world::{Area, Duty, MapSize, Plan, SettlerId, Structure};
 
     /// Мир, в котором происходит всё сразу.
     fn busy_world() -> Scene {
-        let mut scene = Scene::generate(1, Default::default());
+        let mut scene = Scene::generate(13, Default::default(), Default::default());
         let (x, z) = scene.settlers[0].tile();
         let near = |a: i32, b: i32, c: i32, d: i32| Area::between((x + a, z + b), (x + c, z + d));
         scene.execute(Plan::Chop(near(-12, -12, -2, 2)));
@@ -249,7 +262,7 @@ mod tests {
         scene.execute(Plan::Gather(near(-20, -20, 20, 20)));
         scene.execute(Plan::Stock(near(2, 5, 5, 6)));
         scene.execute(Plan::Farm(near(-6, 4, -3, 6)));
-        scene.execute(Plan::Fish(near(8, 0, 12, 4)));
+        assert!(scene.execute(Plan::Fish(near(-30, -30, 30, 30))) > 0);
         scene.build_now(Plan::walls(near(3, -2, 7, 2)));
         scene.build_now(Plan::single(Structure::Door, (x + 3, z)));
         scene.build_now(Plan::single(Structure::Hearth, (x + 5, z)));
@@ -293,7 +306,7 @@ mod tests {
 
     #[test]
     fn bad_files_are_refused_not_crashed() {
-        let scene = Scene::generate(1, Default::default());
+        let scene = Scene::generate(1, Default::default(), Default::default());
         let text = to_text(1, &scene, &Camera::new()).unwrap();
         let read = |text: &str| from_text(text, Default::default());
         assert!(read(&text).is_ok());
@@ -317,10 +330,36 @@ mod tests {
         assert!(read(&older).is_ok(), "{:#}", read(&older).err().unwrap());
     }
 
+    /// Сохранение из времён, когда все карты были 128×128, а точка (0, 0) лежала
+    /// в середине: размер прежний, и каждый остаётся в своей клетке.
+    #[test]
+    fn old_saves_keep_their_map_and_places() {
+        let scene = Scene::generate(1, MapSize::Small, Default::default());
+        let text = to_text(1, &scene, &Camera::new()).unwrap();
+        let mut older = text.replacen("\"from_corner\":true,", "", 1);
+        assert!(older != text, "нечего убирать");
+        let place = |tile: (i32, i32)| (tile.0 as f32 + 0.5, tile.1 as f32 + 0.5);
+        let (x, z) = place(scene.settlers[0].tile());
+        let (old, new) = (
+            format!("[{:?},{:?}]", x - 64.0, z - 64.0),
+            format!("[{x:?},{z:?}]"),
+        );
+        assert!(older.contains(&new), "{new}");
+        older = older.replace(&new, &old);
+        let world = from_text(&older, Default::default()).unwrap();
+        assert_eq!(world.scene.map.side(), 128);
+        assert_eq!(world.scene.settlers[0].tile(), scene.settlers[0].tile());
+        assert_eq!(world.camera.target(), Vec3::new(64.0, 0.0, 64.0));
+        // Второй раз мир уже не сдвинется.
+        let again = to_text(1, &world.scene, &world.camera).unwrap();
+        let again = from_text(&again, Default::default()).unwrap();
+        assert_eq!(again.scene.settlers[0].tile(), scene.settlers[0].tile());
+    }
+
     /// Сохранение из времён, когда поселенцы были одинаковыми.
     #[test]
     fn settlers_from_old_saves_get_a_character() {
-        let scene = Scene::generate(1, Default::default());
+        let scene = Scene::generate(1, Default::default(), Default::default());
         let text = to_text(1, &scene, &Camera::new()).unwrap();
         let (header, body) = text.split_once('\n').unwrap();
         let mut body: serde_json::Value = serde_json::from_str(body).unwrap();
@@ -349,7 +388,7 @@ mod tests {
             folder: Some(folder.clone()),
             writing: None,
         };
-        let scene = Scene::generate(1, Default::default());
+        let scene = Scene::generate(1, Default::default(), Default::default());
         assert!(
             saves
                 .read(Slot::Auto, Default::default())

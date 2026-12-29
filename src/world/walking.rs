@@ -5,7 +5,7 @@ use glam::Vec3;
 use super::{
     area::{Area, SIDES, TilePos, offset},
     bushes::Bush,
-    map::{self, MAP_SIZE, TileKind},
+    map::{self, TileKind},
     picking::Ray,
     scene::{Mark, Object, Scene, Selection},
     settlers::{Settler, SettlerId, find_path},
@@ -263,7 +263,7 @@ impl Scene {
     /// Высаживает первых поселенцев: поближе к середине карты, но не на
     /// крошечный островок, откуда никуда не уйти.
     pub(super) fn add_settlers(&mut self, seed: i32) {
-        let middle = MAP_SIZE as i32 / 2;
+        let middle = self.map.side() as i32 / 2;
         let mut tiles: Vec<TilePos> = self
             .map
             .land()
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn every_map_gets_settlers_with_room_to_live() {
         for seed in 1..=20 {
-            let scene = Scene::generate(seed, Default::default());
+            let scene = Scene::generate(seed, Default::default(), Default::default());
             let count = scene.config.settlers.count;
             let tiles: Vec<TilePos> = scene.settlers.iter().map(Settler::tile).collect();
             let places: std::collections::BTreeSet<TilePos> = tiles.iter().copied().collect();

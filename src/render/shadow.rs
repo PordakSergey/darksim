@@ -19,7 +19,6 @@ use super::{
     image::{DEPTH_FORMAT, Image, State, transition},
     pipeline::{Blend, Pipeline, PipelineDesc},
 };
-use crate::world::map::MAP_LENGTH;
 
 /// Сторона пустой карты, когда тени выключены: шейдеру нужна хоть какая-то.
 const EMPTY_SIZE: u32 = 16;
@@ -206,14 +205,22 @@ fn create_sampler(ctx: &Context) -> Result<vk::Sampler> {
 ///
 /// Чем ближе камера, тем меньшую область накрываем: пикселей всегда столько же
 /// (`size` по стороне), и на меньшей площади тени чётче.
-pub fn sun_matrix(to_sun: Vec3, target: Vec3, distance: f32, size: u32) -> (Mat4, f32) {
+/// `map_length`: длина стороны карты, метры.
+pub fn sun_matrix(
+    to_sun: Vec3,
+    target: Vec3,
+    distance: f32,
+    size: u32,
+    map_length: f32,
+) -> (Mat4, f32) {
     // Половина диагонали карты: круг такого радиуса накрывает её целиком.
-    let whole_map = MAP_LENGTH / 2.0 * std::f32::consts::SQRT_2;
+    let half = map_length / 2.0;
+    let whole_map = half * std::f32::consts::SQRT_2;
     // Радиус меняется ступенями. Иначе тени дрожали бы при каждом зуме.
-    let step = (distance * 1.6).log2() * 2.0;
-    let radius = (step.ceil() / 2.0).exp2();
+    let step = (distance * 1.6).log2() * 4.0;
+    let radius = (step.ceil() / 4.0).exp2();
     let (radius, center) = if radius >= whole_map {
-        (whole_map, Vec3::ZERO)
+        (whole_map, Vec3::new(half, 0.0, half))
     } else {
         (radius, target)
     };
@@ -238,6 +245,7 @@ mod tests {
     use super::*;
 
     const SIZE: u32 = 4096;
+    const LENGTH: f32 = 192.0;
 
     fn to_sun() -> Vec3 {
         Vec3::new(0.75, 0.8, 0.35).normalize()
@@ -245,10 +253,9 @@ mod tests {
 
     #[test]
     fn far_view_covers_the_whole_map() {
-        let (matrix, _) = sun_matrix(to_sun(), Vec3::new(30.0, 0.0, -20.0), 100.0, SIZE);
-        let half = MAP_LENGTH / 2.0;
-        for x in [-half, half] {
-            for z in [-half, half] {
+        let (matrix, _) = sun_matrix(to_sun(), Vec3::new(126.0, 0.0, 76.0), 100.0, SIZE, LENGTH);
+        for x in [0.0, LENGTH] {
+            for z in [0.0, LENGTH] {
                 for y in [0.0, 5.0] {
                     let p = matrix.project_point3(Vec3::new(x, y, z));
                     // Верхушка в самом углу карты может чуть выступать: там море.
@@ -261,9 +268,9 @@ mod tests {
 
     #[test]
     fn close_view_is_centered_and_sharper() {
-        let target = Vec3::new(30.0, 0.0, -20.0);
-        let (matrix, texel) = sun_matrix(to_sun(), target, 10.0, SIZE);
-        let (_, far_texel) = sun_matrix(to_sun(), target, 100.0, SIZE);
+        let target = Vec3::new(126.0, 0.0, 76.0);
+        let (matrix, texel) = sun_matrix(to_sun(), target, 10.0, SIZE, LENGTH);
+        let (_, far_texel) = sun_matrix(to_sun(), target, 100.0, SIZE, LENGTH);
         assert!(texel < far_texel / 3.0);
         let center = matrix.project_point3(target);
         assert!(center.truncate().abs().max_element() < 0.001, "{center}");
@@ -271,7 +278,7 @@ mod tests {
 
     #[test]
     fn closer_to_the_sun_means_smaller_depth() {
-        let (matrix, _) = sun_matrix(to_sun(), Vec3::ZERO, 20.0, SIZE);
+        let (matrix, _) = sun_matrix(to_sun(), Vec3::ZERO, 20.0, SIZE, LENGTH);
         let ground = matrix.project_point3(Vec3::ZERO);
         let above = matrix.project_point3(to_sun() * 3.0);
         assert!(above.z < ground.z);
@@ -282,7 +289,7 @@ mod tests {
     #[test]
     fn moving_the_camera_shifts_by_whole_pixels() {
         let position = |target| {
-            let (matrix, _) = sun_matrix(to_sun(), target, 20.0, SIZE);
+            let (matrix, _) = sun_matrix(to_sun(), target, 20.0, SIZE, LENGTH);
             matrix.project_point3(Vec3::ONE).truncate() * SIZE as f32 / 2.0
         };
         let shift = position(Vec3::new(3.3, 0.0, 1.7)) - position(Vec3::ZERO);

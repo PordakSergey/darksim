@@ -6,8 +6,10 @@ layout(set = 0, binding = 1) uniform sampler2DShadow shadow_map;
 layout(set = 0, binding = 2) uniform sampler2D light_mask;
 
 // С какого расстояния начинается туман и где он скрывает всё.
-const float FOG_START = 130.0;
-const float FOG_END = 450.0;
+// В долях самого большого расстояния до камеры: на большой карте туман дальше.
+float fog_amount(float distance) {
+    return smoothstep(0.80, 2.64, distance / globals.climate.w);
+}
 
 // Доля солнечного света в точке: 0 в тени, 1 на свету.
 float sun_visibility(vec3 place, vec3 normal) {
@@ -41,7 +43,7 @@ float light_passes(vec2 from, vec2 to) {
     float blocked = 0.0;
     for (int i = 0; i < steps; i++) {
         vec2 point = mix(from, to, (float(i) + 0.5) / float(steps));
-        blocked = max(blocked, textureLod(light_mask, point / map_length + 0.5, 0.0).r);
+        blocked = max(blocked, textureLod(light_mask, point / map_length, 0.0).r);
     }
     return 1.0 - blocked;
 }

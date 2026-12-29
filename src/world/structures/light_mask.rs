@@ -4,12 +4,10 @@
 //! Стена тоньше клетки, поэтому клетка поделена на 4×4 части.
 
 use super::{Structure, Structures, parts};
-use crate::world::{area::offset, map::MAP_SIZE};
+use crate::world::area::offset;
 
 /// Частей в стороне клетки.
-const DETAIL: usize = 4;
-/// Сторона всей карты преград.
-pub const MASK_SIZE: usize = MAP_SIZE * DETAIL;
+pub const MASK_DETAIL: usize = 4;
 
 const OPAQUE: u8 = 255;
 /// Мутное стекло и переплёт задерживают примерно треть света.
@@ -17,7 +15,8 @@ const WINDOW: u8 = 90;
 
 /// Строка за строкой, по байту на часть: 0 свет проходит, 255 не проходит.
 pub fn build(structures: &Structures) -> Vec<u8> {
-    let mut mask = vec![0; MASK_SIZE * MASK_SIZE];
+    let size = structures.grid.side() * MASK_DETAIL;
+    let mut mask = vec![0; size * size];
     let is_barrier = |tile| structures.joins_walls(tile);
     // Скала задерживает свет так же, как стена той же формы: край у неё пологий,
     // и сплошная клетка затемнила бы сам склон.
@@ -42,7 +41,7 @@ pub fn build(structures: &Structures) -> Vec<u8> {
         };
         let mut fill = |xs: std::ops::Range<usize>, zs: std::ops::Range<usize>| {
             for z in zs {
-                let start = (top * DETAIL + z) * MASK_SIZE + left * DETAIL;
+                let start = (top * MASK_DETAIL + z) * size + left * MASK_DETAIL;
                 mask[start + xs.start..start + xs.end].fill(value);
             }
         };
@@ -81,9 +80,10 @@ mod tests {
         structures.set((3, 5), Structure::Wall);
         structures.set((4, 5), Structure::Window);
         structures.set((9, 9), Structure::Torch);
+        let size = structures.grid.side() * MASK_DETAIL;
         let mask = structures.light_mask();
-        assert_eq!(mask.len(), MASK_SIZE * MASK_SIZE);
-        let at = |x: usize, z: usize| mask[z * MASK_SIZE + x];
+        assert_eq!(mask.len(), size * size);
+        let at = |x: usize, z: usize| mask[z * size + x];
         // Клетка (3, 5) начинается в (12, 20). Слева стена не дотягивается до
         // края, справа примыкает к окну.
         assert_eq!([12, 13, 14, 15].map(|x| at(x, 21)), [0, 255, 255, 255]);

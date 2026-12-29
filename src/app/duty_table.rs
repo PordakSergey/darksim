@@ -193,7 +193,7 @@ mod tests {
     fn every_cell_can_be_pressed_and_texts_fit() {
         let mut config = crate::config::Config::default();
         config.settlers.count = crate::world::NAMES.len();
-        let mut scene = Scene::generate(1, config.into());
+        let mut scene = Scene::generate(1, Default::default(), config.into());
         let widgets = LAYOUT.widgets(&scene, None);
         let mut pressed = Vec::new();
         for widget in &widgets {

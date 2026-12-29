@@ -18,7 +18,7 @@ use super::{
     hearths::Hearths,
     items::{Piles, Stockpile},
     light::Light,
-    map::{self, MAP_SIZE, Map},
+    map::{self, Map, MapSize},
     picking::{Aabb, Ray},
     settlers::{Settler, SettlerId},
     sky::Sky,
@@ -427,8 +427,8 @@ pub struct Scene {
 
 impl Scene {
     /// Создаёт мир: карту, деревья, кусты и поселенцев.
-    pub fn generate(seed: i32, config: Arc<Config>) -> Self {
-        let mut scene = Self::with_config(map::generate(seed), config);
+    pub fn generate(seed: i32, size: MapSize, config: Arc<Config>) -> Self {
+        let mut scene = Self::with_config(map::generate(seed, size), config);
         for tree in trees::plant(&scene.map, seed) {
             let tile = map::to_tile_space(tree.transform.w_axis.truncate()).floor();
             let id = scene.add(tree);
@@ -444,7 +444,7 @@ impl Scene {
     /// Доделывает мир, прочитанный из файла: возвращает то, что в нём не хранится
     /// или вычисляется из остального.
     pub fn restore(&mut self, config: Arc<Config>) -> Result<()> {
-        ensure!(self.map.is_complete(), "карта другого размера");
+        ensure!(self.map.is_complete(), "карта неполная");
         self.config = config;
         self.structures.set_ground(&self.map);
         self.structures_changed();
@@ -460,6 +460,19 @@ impl Scene {
             self.weather.begin(self.next_id as i32);
         }
         Ok(())
+    }
+
+    /// Двигает всё, что помнит своё место в метрах, а не в клетках.
+    pub fn shift(&mut self, by: Vec3) {
+        let shift = Mat4::from_translation(by);
+        for object in self.objects.values_mut() {
+            object.transform = shift * object.transform;
+        }
+        self.bushes.shift(shift);
+        self.work.shift(shift);
+        for settler in &mut self.settlers {
+            settler.shift(by);
+        }
     }
 
     /// Карта, на которой ничего нет, с балансом по умолчанию.
@@ -639,16 +652,17 @@ impl Scene {
     /// Вид карты сверху для шейдера: где пол и стены прячут траву, где снег не
     /// ложится и где велено копать скалу (см. `COVERED` и другие).
     pub fn cover_mask(&self) -> Vec<u8> {
-        let mut mask = vec![0; MAP_SIZE * MAP_SIZE];
+        let side = self.map.side();
+        let mut mask = vec![0; side * side];
         for ((x, z), design) in self.structures.iter() {
-            mask[z as usize * MAP_SIZE + x as usize] = match design.structure {
+            mask[z as usize * side + x as usize] = match design.structure {
                 Structure::Torch => continue,
                 Structure::Hearth => MELTED,
                 _ => COVERED,
             };
         }
         for (x, z) in self.fields.tilled() {
-            mask[z as usize * MAP_SIZE + x as usize] = COVERED;
+            mask[z as usize * side + x as usize] = COVERED;
         }
         for (x, z) in self.structures.roofed() {
             // Снаружи у стены снег лежит вплотную. Сами стены крыша и так закрыла.
@@ -656,7 +670,7 @@ impl Scene {
             if standing.is_some_and(Structure::is_barrier) {
                 continue;
             }
-            let value = &mut mask[z as usize * MAP_SIZE + x as usize];
+            let value = &mut mask[z as usize * side + x as usize];
             *value = match *value {
                 COVERED | MELTED => COVERED_SHELTERED,
                 _ => SHELTERED,
@@ -669,7 +683,7 @@ impl Scene {
         };
         let planned = planned.into_iter().collect();
         for &(x, z) in self.work.marked_rocks().symmetric_difference(&planned) {
-            mask[z as usize * MAP_SIZE + x as usize] = MINE_MARK;
+            mask[z as usize * side + x as usize] = MINE_MARK;
         }
         mask
     }
@@ -825,7 +839,7 @@ mod tests {
         let mut scene = scene(TileKind::Grass, 0.3);
         let hearth = (62, 62);
         // С этого значения `scene.vert` прячет траву.
-        let hides_grass = |scene: &Scene| scene.cover_mask()[62 * MAP_SIZE + 62] > 175;
+        let hides_grass = |scene: &Scene| scene.cover_mask()[62 * scene.map.side() + 62] > 175;
         assert!(!hides_grass(&scene));
         scene.build_now(Plan::single(Structure::Hearth, hearth));
         assert!(hides_grass(&scene), "на земле");

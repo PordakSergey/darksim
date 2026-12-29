@@ -143,7 +143,7 @@ void main() {
     float footprint = max(length(dFdx(point)), length(dFdy(point)));
 
     float map_length = float(textureSize(shore_map, 0).x) * SHORE_CELL;
-    vec4 kind = texture(kind_map, point / map_length + 0.5);
+    vec4 kind = texture(kind_map, point / map_length);
     float inland = kind.b;
     float ford = smoothstep(0.15, 0.50, kind.a);
     vec2 flow = kind.rg * 2.0 - 1.0;
@@ -151,7 +151,7 @@ void main() {
 
     // Берег сложен из квадратных клеток. Искажаем расстояние шумом, чтобы
     // отмель под водой не повторяла их углы.
-    float shore = texture(shore_map, point / map_length + 0.5).r * SHORE_RANGE;
+    float shore = texture(shore_map, point / map_length).r * SHORE_RANGE;
     float rough_shore = shore * (0.75 + 0.5 * noise(point * 0.8));
 
     // Река узкая, но глубокая: дно видно только у самого берега.
@@ -245,7 +245,7 @@ void main() {
     foam = max(foam, froth * mix(0.30, 0.55, ford));
     color = mix(color, FOAM * light, foam * 0.85);
 
-    float fog = smoothstep(FOG_START, FOG_END, in_distance);
+    float fog = fog_amount(in_distance);
     // Свечение магии видно и в отражении.
     float glow = mirrored.a * fresnel * (1.0 - foam) * (1.0 - fog);
     out_color = vec4(mix(color, globals.fog_color.rgb, fog), glow);

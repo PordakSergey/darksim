@@ -1,6 +1,6 @@
 //! Переноска на склад всего, что лежит где попало.
 
-use super::{Job, Others, SEARCH_LIMIT};
+use super::{Job, Others};
 use crate::world::{area::TilePos, items::Item, scene::Scene, settlers::Settler, sounds::Sound};
 
 impl Scene {
@@ -20,7 +20,7 @@ impl Scene {
         });
         let piles = piles.map(|(tile, pile)| (tile, (tile, pile.item)));
         let ((tile, item), path) = self.nearest(settler, piles, |tile| {
-            self.path_to(settler, tile, SEARCH_LIMIT)
+            self.path_to(settler, tile, self.search_limit())
         })?;
         // Склад может быть за водой: тогда незачем и поднимать.
         self.find_storing_job(settler, item, others)?;
@@ -39,7 +39,7 @@ impl Scene {
             let tiles = self.free_stock(item, others);
             let tiles = tiles.filter(|&tile| self.piles().get(tile).is_some() == is_started);
             self.nearest(settler, tiles.map(|tile| (tile, tile)), |tile| {
-                self.path_to(settler, tile, SEARCH_LIMIT)
+                self.path_to(settler, tile, self.search_limit())
             })
         };
         let (tile, path) = find(true).or_else(|| find(false))?;

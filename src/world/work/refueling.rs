@@ -1,7 +1,7 @@
 //! Дрова для очагов. Без них зимой не прожить, поэтому это дело важнее
 //! стройки.
 
-use super::{Job, Others, SEARCH_LIMIT};
+use super::{Job, Others};
 use crate::world::{area::TilePos, items::Item, scene::Scene, settlers::Settler};
 
 impl Scene {
@@ -21,7 +21,7 @@ impl Scene {
             .tiles()
             .filter(|&tile| self.hearth_needs(tile) > 0 && !others.has_taken(Job::Refuel(tile)));
         let hearth = self.nearest(settler, cold.map(|tile| (tile, tile)), |tile| {
-            self.path_beside(settler, tile, SEARCH_LIMIT)
+            self.path_beside(settler, tile, self.search_limit())
         });
         let (tile, path) = hearth?;
         match settler.cargo() {
@@ -32,7 +32,7 @@ impl Scene {
                 let piles = self.piles().of(Item::Logs).map(|tile| (tile, tile));
                 let piles = piles.filter(|&(tile, _)| !others.has_taken(Job::Fetch(tile)));
                 let (tile, path) = self.nearest(settler, piles, |tile| {
-                    self.path_to(settler, tile, SEARCH_LIMIT)
+                    self.path_to(settler, tile, self.search_limit())
                 })?;
                 Some((Job::Fetch(tile), path))
             }

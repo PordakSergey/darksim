@@ -1,6 +1,6 @@
 //! Рыбалка в размеченной зоне.
 
-use super::{Job, Others, SEARCH_LIMIT};
+use super::{Job, Others};
 use crate::world::{
     area::TilePos, items::Item, map::tile_center, scene::Scene, settlers::Settler, sounds::Sound,
 };
@@ -40,7 +40,7 @@ impl Scene {
             let spots = self.fishing_spots().map(|tile| (tile, tile));
             let free = spots.filter(|&(tile, _)| !others.has_taken(Job::Fish(tile)));
             let next = self.nearest(settler, free, |tile| {
-                self.path_beside(settler, tile, SEARCH_LIMIT)
+                self.path_beside(settler, tile, self.search_limit())
             });
             if let Some((tile, path)) = next.filter(|(_, path)| path.len() <= NEAR) {
                 settler.start_job(Job::Fish(tile), path);

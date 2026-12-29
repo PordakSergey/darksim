@@ -84,12 +84,12 @@ mod tests {
 
     #[test]
     fn surroundings_are_heard_where_they_are() {
-        let mut scene = Scene::generate(1, Default::default());
+        let mut scene = Scene::generate(1, Default::default(), Default::default());
         let home = scene.settlers[0].place();
         let (x, z) = scene.settlers[0].tile();
         let mut camera = Camera::new();
         camera.look_at(home);
-        camera.zoom(20.0);
+        camera.zoom(20.0, scene.map.length());
         let volume =
             |scene: &Scene, camera: &Camera, sound: Loop| volumes(scene, camera)[sound as usize];
         assert_eq!(volume(&scene, &camera, Loop::Fire), 0.0);

@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn plants_grow_in_lakes_and_rivers_but_not_in_the_sea() {
-        let map = generate(1);
+        let map = generate(1, Default::default());
         let plants = grow(&map, &Relief::new(&map));
         let count = |kind| plants.iter().filter(|plant| plant.mesh == kind).count();
         let (reeds, lilies) = (count(MeshKind::Reed), count(MeshKind::Lily));

@@ -1,6 +1,6 @@
 //! Работа на грядках: вскопать, посеять и собрать.
 
-use super::{Job, Others, SEARCH_LIMIT};
+use super::{Job, Others};
 use crate::world::{
     area::TilePos, fields::Crop, items::Item, map::tile_center, scene::Scene, settlers::Settler,
 };
@@ -21,7 +21,7 @@ impl Scene {
                 .into_iter()
                 .filter(|&(_, job)| !others.has_taken(job));
             self.nearest(settler, free, |tile| {
-                self.path_beside(settler, tile, SEARCH_LIMIT)
+                self.path_beside(settler, tile, self.search_limit())
             })
         };
         let ripe = self.fields.with(Crop::Ripe);

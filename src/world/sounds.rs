@@ -139,10 +139,11 @@ mod tests {
     use super::*;
     use crate::world::{Area, Plan};
 
+    /// На карте 13 рядом с поселенцами есть и лес, и скалы, и луг.
     /// За две минуты работы слышно всё, чем занимались.
     #[test]
     fn work_can_be_heard() {
-        let mut scene = Scene::generate(1, Default::default());
+        let mut scene = Scene::generate(13, Default::default(), Default::default());
         let (x, z) = scene.settlers[0].tile();
         scene.execute(Plan::Chop(Area::between((x - 12, z - 12), (x - 2, z + 2))));
         scene.execute(Plan::Mine(Area::between((x - 4, z - 10), (x + 4, z - 4))));
@@ -174,7 +175,7 @@ mod tests {
 
     #[test]
     fn blows_and_steps_sound_once_each() {
-        let mut scene = Scene::generate(1, Default::default());
+        let mut scene = Scene::generate(1, Default::default(), Default::default());
         let (x, z) = scene.settlers[0].tile();
         scene.settlers.truncate(1);
         scene.execute(Plan::Farm(Area::between((x + 1, z), (x + 1, z))));

@@ -78,8 +78,8 @@ use self::{
 use crate::{
     ui::Ui,
     world::{
-        Camera, MASK_SIZE, MeshKind, Scene, TilePos, grow_grass, grow_water_plants,
-        map::{MAP_SIZE, Map, Relief},
+        Camera, MASK_DETAIL, MeshKind, Scene, TilePos, grow_grass, grow_water_plants,
+        map::{Map, Relief},
     },
 };
 
@@ -137,6 +137,16 @@ pub struct Renderer {
     window: Arc<Window>,
 }
 
+/// Вписывает картинки «вид сверху» в таблицы шейдеров этого кадра.
+fn write_masks(ctx: &Context, frame: &FrameData, light: &MapTexture, cover: &MapTexture) {
+    for set in [frame.set, frame.mirror_set] {
+        for (binding, texture) in [(2, light), (3, cover)] {
+            let view = texture.image.views[0];
+            descriptors::write_texture(ctx, set, binding, view, texture.sampler);
+        }
+    }
+}
+
 impl Renderer {
     pub fn new(window: Arc<Window>, vsync: bool) -> Result<Self> {
         let mut ctx = Context::new(&window)?;
@@ -154,8 +164,8 @@ impl Renderer {
         let scale = window.scale_factor() as f32;
         let text = TextPass::new(&mut ctx, command_pool, format.format, scale)?;
         let timer = GpuTimer::new(&ctx, FRAMES_IN_FLIGHT)?;
-        let light_mask = MapTexture::new(&mut ctx, command_pool, "преграды для света", MASK_SIZE)?;
-        let cover_mask = MapTexture::new(&mut ctx, command_pool, "закрытые клетки", MAP_SIZE)?;
+        let light_mask = MapTexture::new(&mut ctx, command_pool, "преграды для света")?;
+        let cover_mask = MapTexture::new(&mut ctx, command_pool, "закрытые клетки")?;
         let fire = FirePass::new(&ctx, scene_pass.set_layout)?;
         let smoke = SmokePass::new(&ctx, scene_pass.set_layout)?;
         let rain = RainPass::new(&ctx, scene_pass.set_layout)?;
@@ -179,11 +189,8 @@ impl Renderer {
             for (&set, globals) in pair.iter().zip(buffers) {
                 descriptors::write_uniform(&ctx, set, 0, globals.handle);
                 shadow.write_to(&ctx, set);
-                let mask_view = light_mask.image.views[0];
-                descriptors::write_texture(&ctx, set, 2, mask_view, light_mask.sampler);
-                let cover_view = cover_mask.image.views[0];
-                descriptors::write_texture(&ctx, set, 3, cover_view, cover_mask.sampler);
             }
+            write_masks(&ctx, &frame, &light_mask, &cover_mask);
             frames.push(frame);
         }
 
@@ -226,6 +233,15 @@ impl Renderer {
         self.ctx.wait_idle();
         if let Some(mut old) = self.terrain.take() {
             old.destroy(&mut self.ctx);
+        }
+        let (pool, side) = (self.command_pool, map.side());
+        let is_new = self
+            .light_mask
+            .resize(&mut self.ctx, pool, side * MASK_DETAIL)?;
+        if self.cover_mask.resize(&mut self.ctx, pool, side)? || is_new {
+            for frame in &self.frames {
+                write_masks(&self.ctx, frame, &self.light_mask, &self.cover_mask);
+            }
         }
         let relief = Relief::new(map);
         let terrain = Terrain::upload(&mut self.ctx, self.command_pool, map, &relief)?;

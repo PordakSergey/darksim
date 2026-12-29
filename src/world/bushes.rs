@@ -85,6 +85,12 @@ impl Bushes {
         Self { bushes }
     }
 
+    pub(super) fn shift(&mut self, shift: Mat4) {
+        for bush in self.bushes.values_mut() {
+            bush.transform = shift * bush.transform;
+        }
+    }
+
     pub fn get(&self, tile: TilePos) -> Option<&Bush> {
         self.bushes.get(&tile)
     }
@@ -190,7 +196,7 @@ mod tests {
 
     #[test]
     fn bushes_grow_on_meadows_as_often_as_asked() {
-        let map = generate(1);
+        let map = generate(1, Default::default());
         let meadow = map
             .tiles()
             .filter(|(.., tile)| tile.kind == TileKind::Grass);
@@ -206,7 +212,7 @@ mod tests {
 
     #[test]
     fn berries_grow_back() {
-        let mut bushes = Bushes::plant(&generate(1), 1, 5.0);
+        let mut bushes = Bushes::plant(&generate(1, Default::default()), 1, 5.0);
         let tile = bushes.ripe().next().unwrap();
         let (all, drawn) = (bushes.ripe().count(), bushes.objects(None).count());
         bushes.pick(tile, 10.0);

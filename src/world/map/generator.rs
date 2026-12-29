@@ -10,7 +10,7 @@ use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::Vec2;
 
 use super::{
-    MAP_SIZE, Map, PLAIN_HEIGHT, Tile, TileKind, WATER_LEVEL,
+    Grid, Map, MapSize, PLAIN_HEIGHT, Tile, TileKind, WATER_LEVEL,
     rivers::{plain, shape_waters},
 };
 
@@ -28,25 +28,26 @@ const FOREST_MOISTURE: f32 = 0.08;
 /// Скалы поднимаются ступенями.
 const ROCK_STEP: f32 = 0.5;
 
-/// Создаёт карту. Один и тот же `seed` всегда даёт одну и ту же карту.
-pub fn generate(seed: i32) -> Map {
+/// Создаёт карту. Одни и те же `seed` и размер всегда дают одну и ту же карту.
+pub fn generate(seed: i32, size: MapSize) -> Map {
     let height_noise = noise(seed, HEIGHT_FREQUENCY);
     // Другой seed, иначе влажность повторяла бы высоту.
     let moisture_noise = noise(seed ^ 0x5EED, MOISTURE_FREQUENCY);
 
-    let places = (0..MAP_SIZE * MAP_SIZE).map(|index| (index % MAP_SIZE, index / MAP_SIZE));
+    let grid = Grid::new(size.side());
+    let places = (0..grid.len()).map(|index| grid.place(index));
     let mut tiles = Vec::new();
     // Чем станет клетка, если воду на ней засыпать.
     let mut land = Vec::new();
-    for (x, z) in places {
-        let (nx, nz) = (x as f32, z as f32);
+    for place in places {
+        let (nx, nz) = (place.x, place.y);
         // Шум примерно от -1 до 1. Сдвиг вверх добавляет суши.
-        let height = height_noise.get_noise_2d(nx, nz) + 0.35 - edge_falloff(x, z);
+        let height = height_noise.get_noise_2d(nx, nz) + 0.35 - edge_falloff(place, grid);
         let moisture = moisture_noise.get_noise_2d(nx, nz);
         tiles.push(classify(height, moisture));
         land.push(plain(growth(moisture)));
     }
-    shape_waters(&mut tiles, seed, &moisture_noise, &land);
+    shape_waters(grid, &mut tiles, seed, &moisture_noise, &land);
     Map::from_tiles(tiles)
 }
 
@@ -71,10 +72,10 @@ fn noise(seed: i32, frequency: f32) -> FastNoiseLite {
 
 /// Насколько опустить клетку, чтобы карта стала островом:
 /// 0 в центре и больше 1.35 (то есть всегда вода) на самом краю.
-fn edge_falloff(x: usize, z: usize) -> f32 {
-    let last = (MAP_SIZE - 1) as f32;
+fn edge_falloff(place: Vec2, grid: Grid) -> f32 {
+    let last = (grid.side() - 1) as f32;
     // От -1 до 1 по каждой оси.
-    let position = Vec2::new(x as f32, z as f32) / last * 2.0 - 1.0;
+    let position = place / last * 2.0 - 1.0;
     // Четвёртая степень: почти 0 в середине и резкий рост у края.
     1.4 * position.abs().max_element().powi(4)
 }
@@ -98,23 +99,32 @@ fn classify(height: f32, moisture: f32) -> Tile {
 mod tests {
     use super::*;
 
+    /// Карты с первыми номерами, каждая всех размеров.
+    fn worlds(count: i32) -> impl Iterator<Item = (i32, MapSize)> {
+        (1..=count).flat_map(|seed| MapSize::ALL.map(|size| (seed, size)))
+    }
+
     fn share(map: &Map, kind: TileKind) -> f32 {
         let count = map.tiles().filter(|(.., tile)| tile.kind == kind).count();
-        count as f32 / (MAP_SIZE * MAP_SIZE) as f32
+        count as f32 / map.grid().len() as f32
     }
 
     #[test]
     fn seed_defines_the_map() {
-        let tiles = |seed| generate(seed).tiles().collect::<Vec<_>>();
+        let tiles = |seed| {
+            generate(seed, Default::default())
+                .tiles()
+                .collect::<Vec<_>>()
+        };
         assert_eq!(tiles(5), tiles(5));
         assert_ne!(tiles(5), tiles(6));
     }
 
     #[test]
     fn edges_are_water() {
-        for seed in 1..=20 {
-            for (x, z, tile) in generate(seed).tiles() {
-                let on_edge = [x, z].iter().any(|&i| i == 0 || i == MAP_SIZE - 1);
+        for (seed, size) in worlds(20) {
+            for (x, z, tile) in generate(seed, size).tiles() {
+                let on_edge = [x, z].iter().any(|&i| i == 0 || i == size.side() - 1);
                 assert!(!on_edge || tile.kind == TileKind::Water, "seed {seed}");
             }
         }
@@ -126,12 +136,14 @@ mod tests {
     #[ignore = "только по просьбе: пишет картинку на диск"]
     fn draw_maps() {
         const COLUMNS: usize = 6;
-        const SCALE: usize = 3;
-        let side = MAP_SIZE * SCALE + 6;
-        let (width, height) = (side * COLUMNS, side * 4);
+        const SCALE: usize = 2;
+        // Ряд карт каждого размера, поле под каждой как под самую большую.
+        let side = MapSize::Large.side() * SCALE + 6;
+        let (width, height) = (side * COLUMNS, side * MapSize::ALL.len());
         let mut pixels = vec![0u8; width * height * 3];
-        for number in 0..COLUMNS * 4 {
-            let map = generate(number as i32 + 1);
+        for number in 0..COLUMNS * MapSize::ALL.len() {
+            let size = MapSize::ALL[number / COLUMNS];
+            let map = generate((number % COLUMNS) as i32 + 1, size);
             for (x, z, tile) in map.tiles() {
                 let color = match tile.kind {
                     TileKind::Water if map.waters().is_sea(x as i32, z as i32) => [25, 50, 80],
@@ -159,8 +171,8 @@ mod tests {
     /// На любой карте должно быть где строить и что добывать.
     #[test]
     fn every_map_is_playable() {
-        for seed in 1..=50 {
-            let map = generate(seed);
+        for (seed, size) in worlds(50) {
+            let map = generate(seed, size);
             let shares = [
                 TileKind::Water,
                 TileKind::Sand,
@@ -169,7 +181,7 @@ mod tests {
                 TileKind::Rock,
             ]
             .map(|kind| share(&map, kind));
-            println!("seed {seed}: {shares:.2?}");
+            println!("{size:?} {seed}: {shares:.2?}");
             let [water, sand, grass, forest, rock] = shares;
             assert!(water < 0.7, "seed {seed}: слишком много воды");
             assert!(sand > 0.01, "seed {seed}: нет песка");

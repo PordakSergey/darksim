@@ -101,16 +101,16 @@ pub fn grow(map: &Map, relief: &Relief) -> Vec<Tuft> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::map::{MAP_LENGTH, generate, to_tile_space};
+    use crate::world::map::{MAP_SIZE, generate, to_tile_space};
 
     #[test]
     fn grass_covers_meadows_evenly() {
-        let map = generate(1);
+        let map = generate(1, Default::default());
         let relief = Relief::new(&map);
         let all = grow(&map, &relief);
         let meadows = map.tiles().filter(|(.., t)| t.kind == TileKind::Grass);
         assert!(all.len() > meadows.count() * 4, "{}", all.len());
-        assert!(all.len() < 90_000, "{}", all.len());
+        assert!(all.len() < 170_000, "{}", all.len());
 
         for tuft in &all {
             let place = tuft.transform.w_axis.truncate();
@@ -120,12 +120,15 @@ mod tests {
         }
         // Первая половина списка покрывает всю карту, а не её часть.
         let first = &all[..all.len() / 2];
-        let east = first.iter().filter(|t| t.transform.w_axis.x > 0.0).count();
+        let east = first
+            .iter()
+            .filter(|t| t.transform.w_axis.x > MAP_SIZE as f32 / 2.0)
+            .count();
         assert!(east > first.len() / 5 && east < first.len() * 4 / 5);
         assert!(
             first
                 .iter()
-                .all(|t| t.transform.w_axis.x.abs() < MAP_LENGTH)
+                .all(|t| t.transform.w_axis.x.abs() < MAP_SIZE as f32)
         );
     }
 }
