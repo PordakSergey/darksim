@@ -187,10 +187,55 @@ impl Map {
     }
 
     /// Расстояние вдоль луча до поверхности суши.
+    ///
+    /// Идёт по клеткам, над которыми проходит луч, от ближней к дальней. Это
+    /// нужно каждый кадр, а перебирать все клетки большой карты слишком долго.
     pub fn raycast(&self, ray: Ray) -> Option<f32> {
-        self.land()
-            .filter_map(|(x, z, tile)| ray.hit_aabb(tile_box(x, z, tile)))
-            .min_by(f32::total_cmp)
+        /// Дальше этого не ищем: так далеко не бывает и края карты.
+        const FURTHEST: f32 = 2000.0;
+        let end = if ray.direction.y < 0.0 {
+            ((TILE_BOTTOM - ray.origin.y) / ray.direction.y).min(FURTHEST)
+        } else {
+            FURTHEST
+        };
+        let origin = to_tile_space(ray.origin);
+        let direction = to_tile_space(ray.direction);
+        let mut tile = origin.floor();
+        let step = Vec2::new(direction.x.signum(), direction.y.signum());
+        // Сколько пройти вдоль луча, чтобы пересечь одну клетку по каждой оси, и
+        // где он выйдет из нынешней. Вдоль оси может не двигаться вовсе: тогда
+        // это бесконечность.
+        let across = direction.abs().recip();
+        let edge = tile + step.max(Vec2::ZERO);
+        let leave = |edge: f32, origin: f32, direction: f32| {
+            if direction == 0.0 {
+                f32::INFINITY
+            } else {
+                (edge - origin) / direction
+            }
+        };
+        let mut next = Vec2::new(
+            leave(edge.x, origin.x, direction.x),
+            leave(edge.y, origin.y, direction.y),
+        );
+        loop {
+            let (x, z) = (tile.x as i32, tile.y as i32);
+            let land = self.get(x, z).filter(|tile| !tile.kind.is_water());
+            let hit = land.and_then(|tile| ray.hit_aabb(tile_box(x as usize, z as usize, tile)));
+            if hit.is_some() {
+                return hit;
+            }
+            if next.min_element() > end {
+                return None;
+            }
+            if next.x < next.y {
+                tile.x += step.x;
+                next.x += across.x;
+            } else {
+                tile.y += step.y;
+                next.y += across.y;
+            }
+        }
     }
 
     /// Точка земли или воды, в которую попал луч.
@@ -262,5 +307,38 @@ mod tests {
         assert_eq!(map.raycast(down(-5.5)), None);
         assert_eq!(map.surface_point(down(5.5)).unwrap().y, 1.0);
         assert_eq!(map.surface_point(down(-5.5)).unwrap().y, WATER_LEVEL);
+    }
+
+    /// Короткий путь по клеткам находит то же, что и перебор всей карты.
+    #[test]
+    fn raycast_agrees_with_checking_every_tile() {
+        let map = generate(1, MapSize::Small);
+        let mut hits = 0;
+        for number in 0..400 {
+            let chance = |salt| crate::world::random(5, number, 0, salt);
+            // И с самой карты, и из-за её края.
+            let origin = Vec3::new(chance(0) * 240.0 - 56.0, 2.0 + chance(1) * 90.0, 0.0);
+            let origin = origin.with_z(chance(2) * 240.0 - 56.0);
+            let target = Vec3::new(chance(3) * 128.0, 0.0, chance(4) * 128.0);
+            let direction = (target - origin).normalize();
+            let ray = Ray { origin, direction };
+            let slow = map
+                .land()
+                .filter_map(|(x, z, tile)| ray.hit_aabb(tile_box(x, z, tile)))
+                .min_by(f32::total_cmp);
+            match (map.raycast(ray), slow) {
+                (Some(quick), Some(slow)) => {
+                    assert!((quick - slow).abs() < 0.01, "{ray:?}: {quick} {slow}");
+                    hits += 1;
+                }
+                (quick, slow) => assert_eq!(quick, slow, "{ray:?}"),
+            }
+        }
+        assert!(hits > 100, "{hits}");
+        // Вверх и вдоль земли тоже должно закончиться.
+        for direction in [Vec3::Y, Vec3::X, Vec3::NEG_Z] {
+            let origin = Vec3::new(64.0, 50.0, 64.0);
+            assert_eq!(map.raycast(Ray { origin, direction }), None);
+        }
     }
 }

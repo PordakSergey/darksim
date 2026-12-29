@@ -14,6 +14,7 @@
 
 mod buffer;
 mod context;
+mod culling;
 mod descriptors;
 mod fire;
 mod frame;
@@ -423,7 +424,8 @@ impl Renderer {
         let globals = Globals::new(scene, camera, swapchain.aspect(), self.shadow.size());
         frame.globals.write(&[globals])?;
         frame.mirror_globals.write(&[globals.mirrored()])?;
-        let (mut instances, draw_calls) = collect_instances(scene, camera);
+        let (mut instances, lists) =
+            collect_instances(scene, camera, &self.meshes, globals.views());
         self.roofs.update(scene);
         let first_roof = instances.len() as u32;
         instances.extend(self.roofs.instances());
@@ -433,19 +435,20 @@ impl Renderer {
         let glyphs = self.text.layout(ui, size);
         frame.write_text(&mut self.ctx, &glyphs)?;
 
-        let geometry = Geometry {
+        let [shadows, reflection, direct] = lists.each_ref().map(|list| Geometry {
             meshes: &self.meshes,
             terrain: self.terrain.as_ref(),
             grass: self.grass.as_ref(),
             roofs: &self.roofs,
             first_roof,
             instances: frame.instances.handle,
-            draw_calls: &draw_calls,
+            list,
+            eye: camera.position(),
             sparse_foliage: self.quality.sparse_foliage,
-        };
+        });
         self.counts = Counts {
             lights: globals.light_count(),
-            ..geometry.counts()
+            ..direct.counts()
         };
         let device = &self.ctx.device;
         let cmd = frame.cmd;
@@ -457,7 +460,7 @@ impl Renderer {
         unsafe { device.begin_command_buffer(cmd, &begin)? };
         let number = self.current_frame;
         self.timer.start(device, cmd, number);
-        let casters = self.quality.shadow_size.map(|_| &geometry);
+        let casters = self.quality.shadow_size.map(|_| &shadows);
         self.shadow
             .record(device, cmd, &globals.shadow_push(), casters);
         self.timer.mark(device, cmd, number, 1);
@@ -469,11 +472,11 @@ impl Renderer {
         };
         let mirror_sky = globals.reflected_sky_color();
         // Без отражений в зеркале остаётся одно небо.
-        let reflected = self.quality.reflections.then_some(&geometry);
+        let reflected = self.quality.reflections.then_some(&reflection);
         self.scene_pass
             .record(device, cmd, &mirror, mirror_sky, reflected, None);
         self.timer.mark(device, cmd, number, 2);
-        let direct = View {
+        let screen_view = View {
             color: &targets.hdr,
             depth: &targets.depth,
             set: frame.set,
@@ -485,9 +488,9 @@ impl Renderer {
         self.scene_pass.record(
             device,
             cmd,
-            &direct,
+            &screen_view,
             sky,
-            Some(&geometry),
+            Some(&direct),
             Some(Extras {
                 water: &self.water,
                 fire: &self.fire,

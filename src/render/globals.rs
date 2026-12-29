@@ -3,7 +3,10 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
-use super::shadow::{ShadowPush, sun_matrix};
+use super::{
+    culling::{Frustum, View},
+    shadow::{ShadowPush, sun_matrix},
+};
 use crate::world::{Camera, Light, Scene, Sky};
 
 /// Сколько огней помещается в буфер. Совпадает с `globals.glsl`.
@@ -99,6 +102,23 @@ impl Globals {
             view_proj: (Mat4::from_cols_array_2d(&self.view_proj) * mirror).to_cols_array_2d(),
             ..*self
         }
+    }
+
+    /// Три взгляда на мир: карта теней, отражение и экран.
+    pub fn views(&self) -> [View; 3] {
+        let frustum = |matrix: &[[f32; 4]; 4]| Frustum::new(Mat4::from_cols_array_2d(matrix));
+        let mirror = self.mirrored().view_proj;
+        let [x, y, z, _] = self.to_sun;
+        let shadows = View::Sun {
+            map: frustum(&self.sun_view_proj),
+            eyes: [frustum(&self.view_proj), frustum(&mirror)],
+            to_sun: Vec3::new(x, y, z),
+        };
+        [
+            shadows,
+            View::Camera(frustum(&mirror)),
+            View::Camera(frustum(&self.view_proj)),
+        ]
     }
 
     /// Небо в отражении. Над головой оно светлее, чем у горизонта, а вода

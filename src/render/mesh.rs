@@ -5,7 +5,7 @@ use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
-use super::{buffer::Buffer, context::Context, model};
+use super::{buffer::Buffer, context::Context, culling::Sphere, model};
 use crate::world::MeshKind;
 
 /// Вершина в том виде, в каком её читает видеокарта.
@@ -197,6 +197,8 @@ pub struct GpuMesh {
     pub sparse_count: u32,
     /// Есть ли листва: её тень рисуется с просветами.
     pub is_leafy: bool,
+    /// Шар вокруг меша: по нему решаем, попал ли он в кадр.
+    pub bounds: Sphere,
 }
 
 impl GpuMesh {
@@ -219,6 +221,7 @@ impl GpuMesh {
             index_count: data.indices.len() as u32,
             sparse_count: (data.indices.len() - data.optional) as u32,
             is_leafy: data.is_leafy(),
+            bounds: Sphere::around(data.vertices.iter().map(|v| Vec3::from(v.position))),
         })
     }
 

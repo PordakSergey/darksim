@@ -1,5 +1,6 @@
 //! Что рисовать: превращает `Scene` в списки для видеокарты.
-//! Одна и та же геометрия рисуется дважды: в карту теней и на экран.
+//! Мир рисуется трижды: в карту теней, в отражение и на экран. Для каждого раза
+//! свой список, в нём только то, что оттуда видно (см. `culling.rs`).
 
 use std::{mem::offset_of, ops::Range};
 
@@ -8,6 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 use super::{
+    culling::{Sphere, View},
     grass::Grass,
     mesh::{GpuMesh, Vertex},
     roof::Roofs,
@@ -193,31 +195,61 @@ pub struct DrawCall {
     count: u32,
 }
 
+/// Что рисовать с одного взгляда на мир.
+pub struct DrawList {
+    pub view: View,
+    calls: Vec<DrawCall>,
+}
+
 /// Группирует объекты по мешам: все ели рисуются одной командой,
 /// сколько бы их ни было. Это и есть инстансинг.
-pub fn collect_instances(scene: &Scene, camera: &Camera) -> (Vec<Instance>, Vec<DrawCall>) {
+///
+/// Для каждого из `views` получается свой список, а данные объектов лежат в
+/// общем буфере друг за другом.
+pub fn collect_instances<const N: usize>(
+    scene: &Scene,
+    camera: &Camera,
+    meshes: &[GpuMesh],
+    views: [View; N],
+) -> (Vec<Instance>, [DrawList; N]) {
     let mut visible = scene.visible();
     let flakes = scene.snowflakes(camera.target(), camera.position());
     visible.extend(flakes.into_iter().map(|flake| (flake, Mark::None)));
-    let mut instances = Vec::with_capacity(visible.len());
-    let mut draw_calls = Vec::new();
-    for mesh in MeshKind::ALL {
-        let first = instances.len() as u32;
-        instances.extend(
-            visible
-                .iter()
-                .filter(|(object, _)| object.mesh == mesh)
-                .map(|(object, mark)| Instance::new(object, *mark)),
-        );
-        let count = instances.len() as u32 - first;
-        if count > 0 {
-            draw_calls.push(DrawCall { mesh, first, count });
-        }
+    let mut by_mesh: Vec<Vec<_>> = MeshKind::ALL.iter().map(|_| Vec::new()).collect();
+    for (object, mark) in &visible {
+        let number = object.mesh as usize;
+        by_mesh[number].push((bounds(object, meshes[number].bounds), object, *mark));
     }
-    (instances, draw_calls)
+    let mut instances = Vec::new();
+    let lists = views.map(|view| {
+        let mut calls = Vec::new();
+        for (mesh, objects) in MeshKind::ALL.into_iter().zip(&by_mesh) {
+            let first = instances.len() as u32;
+            let seen = objects.iter().filter(|(bounds, ..)| view.sees(*bounds));
+            instances.extend(seen.map(|(_, object, mark)| Instance::new(object, *mark)));
+            let count = instances.len() as u32 - first;
+            if count > 0 {
+                calls.push(DrawCall { mesh, first, count });
+            }
+        }
+        DrawList { view, calls }
+    });
+    (instances, lists)
 }
 
-/// Всё, что нужно нарисовать в этом кадре.
+/// Шар вокруг объекта вместе с тем, куда его отклоняет ветер.
+fn bounds(object: &Object, mesh: Sphere) -> Sphere {
+    let sphere = mesh.moved(object.transform);
+    let height = 2.0 * sphere.radius;
+    // С запасом повторяет `shaders/wind.glsl`: чем выше, тем сильнее изгиб.
+    let sway = object.mesh.flexibility() * (0.11 * height * height + 0.07 * height);
+    Sphere {
+        radius: sphere.radius + sway,
+        ..sphere
+    }
+}
+
+/// Всё, что нужно нарисовать за один проход.
 pub struct Geometry<'a> {
     pub meshes: &'a [GpuMesh],
     pub terrain: Option<&'a Terrain>,
@@ -226,7 +258,9 @@ pub struct Geometry<'a> {
     /// С какого места в `instances` начинаются данные крыш.
     pub first_roof: u32,
     pub instances: vk::Buffer,
-    pub draw_calls: &'a [DrawCall],
+    pub list: &'a DrawList,
+    /// Где камера: вдали от неё травы нет.
+    pub eye: Vec3,
     /// Рисовать половину карточек с листьями.
     pub sparse_foliage: bool,
 }
@@ -241,10 +275,25 @@ impl Geometry<'_> {
     /// Трава рисуется только в основном проходе. Её тени и отражения почти не
     /// видны, а стоили бы дорого: пучков десятки тысяч.
     pub fn draw_grass(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
-        for (kind, instances, count) in self.grass.iter().flat_map(|grass| grass.batches()) {
+        for (kind, instances, numbers) in self.visible_grass() {
             let mesh = &self.meshes[kind as usize];
-            self.draw_mesh(device, cmd, mesh, instances, 0..count);
+            self.draw_mesh(device, cmd, mesh, instances, numbers);
         }
+    }
+
+    fn visible_grass(&self) -> impl Iterator<Item = (MeshKind, vk::Buffer, Range<u32>)> {
+        let grass = self.grass.into_iter();
+        grass.flat_map(|grass| grass.visible(&self.list.view, self.eye))
+    }
+
+    fn visible_terrain(&self) -> impl Iterator<Item = &GpuMesh> {
+        let terrain = self.terrain.into_iter().flat_map(Terrain::meshes);
+        terrain.filter(|mesh| self.list.view.sees(mesh.bounds))
+    }
+
+    fn visible_roofs(&self) -> impl Iterator<Item = (&GpuMesh, u32)> {
+        let roofs = self.roofs.visible();
+        roofs.filter(|(mesh, _)| self.list.view.sees(mesh.bounds))
     }
 
     fn index_count(&self, mesh: &GpuMesh) -> u32 {
@@ -255,18 +304,18 @@ impl Geometry<'_> {
         }
     }
 
-    /// Сколько всего рисуется за один проход.
+    /// Сколько всего рисуется за этот проход.
     pub fn counts(&self) -> Counts {
         let mesh = |kind: MeshKind| &self.meshes[kind as usize];
-        let terrain = self.terrain.into_iter().flat_map(Terrain::meshes);
-        let terrain = terrain.map(|mesh| (mesh, 1));
-        let grass = self.grass.iter().flat_map(|grass| grass.batches());
-        let grass = grass.map(|(kind, _, count)| (mesh(kind), count));
+        let terrain = self.visible_terrain().map(|mesh| (mesh, 1));
+        let grass = self.visible_grass();
+        let grass = grass.map(|(kind, _, numbers)| (mesh(kind), numbers.len() as u32));
         let objects = self
-            .draw_calls
+            .list
+            .calls
             .iter()
             .map(|call| (mesh(call.mesh), call.count));
-        let roofs = self.roofs.visible().map(|(mesh, _)| (mesh, 1));
+        let roofs = self.visible_roofs().map(|(mesh, _)| (mesh, 1));
         let mut counts = Counts::default();
         for (mesh, count) in objects.chain(terrain).chain(grass).chain(roofs) {
             let triangles = self.index_count(mesh) / 3;
@@ -292,7 +341,7 @@ impl Geometry<'_> {
     }
 
     fn draw_roofs(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
-        for (mesh, number) in self.roofs.visible() {
+        for (mesh, number) in self.visible_roofs() {
             let first = self.first_roof + number;
             self.draw_mesh(device, cmd, mesh, self.instances, first..first + 1);
         }
@@ -300,7 +349,7 @@ impl Geometry<'_> {
 
     fn draw_terrain(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         if let Some(terrain) = self.terrain {
-            for mesh in terrain.meshes() {
+            for mesh in self.visible_terrain() {
                 self.draw_mesh(device, cmd, mesh, terrain.instance.handle, 0..1);
             }
         }
@@ -312,7 +361,7 @@ impl Geometry<'_> {
         cmd: vk::CommandBuffer,
         filter: impl Fn(MeshKind, &GpuMesh) -> bool,
     ) {
-        for call in self.draw_calls {
+        for call in &self.list.calls {
             let mesh = &self.meshes[call.mesh as usize];
             if filter(call.mesh, mesh) {
                 let numbers = call.first..call.first + call.count;

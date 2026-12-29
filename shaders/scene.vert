@@ -37,6 +37,7 @@ layout(location = 8) out vec3 out_season;
 
 // Издалека травинка тоньше пикселя и только рябит. Поэтому с расстоянием трава
 // опускается в землю и к концу исчезает совсем.
+// Конец совпадает с FADE_END в src/render/grass.rs: дальше траву не рисуем.
 const float GRASS_FADE_START = 38.0;
 const float GRASS_FADE_END = 80.0;
 
