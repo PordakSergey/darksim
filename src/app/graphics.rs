@@ -12,6 +12,8 @@ pub struct Graphics {
     pub foliage: Foliage,
     pub grass: GrassAmount,
     pub reflections: bool,
+    /// Дешёвое, поэтому включено в каждом наборе.
+    pub smoothing: bool,
     pub sharpness: Sharpness,
 }
 
@@ -125,6 +127,7 @@ impl Preset {
                 foliage: Foliage::Sparse,
                 grass: GrassAmount::Sparse,
                 reflections: false,
+                smoothing: true,
                 sharpness: Sharpness::ThreeQuarters,
             },
             Self::Medium => Graphics {
@@ -132,6 +135,7 @@ impl Preset {
                 foliage: Foliage::Thick,
                 grass: GrassAmount::Sparse,
                 reflections: true,
+                smoothing: true,
                 sharpness: Sharpness::Full,
             },
             Self::High => Graphics {
@@ -139,6 +143,7 @@ impl Preset {
                 foliage: Foliage::Thick,
                 grass: GrassAmount::Thick,
                 reflections: true,
+                smoothing: true,
                 sharpness: Sharpness::Full,
             },
         }
@@ -200,6 +205,7 @@ impl Graphics {
                 GrassAmount::Thick => 1.0,
             },
             reflections: self.reflections,
+            smoothing: self.smoothing,
             scale: match self.sharpness {
                 Sharpness::Half => 0.5,
                 Sharpness::ThreeQuarters => 0.75,

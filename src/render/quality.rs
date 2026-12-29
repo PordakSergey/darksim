@@ -13,6 +13,8 @@ pub struct Quality {
     pub grass: f32,
     /// Отражать ли в воде берег. Небо отражается всегда.
     pub reflections: bool,
+    /// Сглаживать «лесенки» на краях.
+    pub smoothing: bool,
     /// Во сколько раз картинка мира меньше окна, от 0 до 1. Текст всегда чёткий.
     pub scale: f32,
 }
@@ -23,6 +25,7 @@ impl Quality {
         sparse_foliage: false,
         grass: 1.0,
         reflections: true,
+        smoothing: true,
         scale: 1.0,
     };
 

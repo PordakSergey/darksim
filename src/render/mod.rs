@@ -482,8 +482,14 @@ impl Renderer {
             cmd,
             &[target.barrier(State::COLOR.discarded(), State::COLOR)],
         );
-        self.post
-            .record_composite(device, cmd, targets, target.view, swapchain.extent);
+        self.post.record_composite(
+            device,
+            cmd,
+            targets,
+            target.view,
+            swapchain.extent,
+            self.quality.smoothing,
+        );
         if !glyphs.is_empty() {
             // Текст ложится поверх картинки, поэтому ждём, пока она допишется.
             transition(device, cmd, &[target.barrier(State::COLOR, State::COLOR)]);

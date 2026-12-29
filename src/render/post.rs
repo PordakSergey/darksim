@@ -86,7 +86,7 @@ impl PostProcess {
                 output_format,
                 Blend::Replace,
                 &[set_layout, set_layout],
-                None,
+                Some((size_of::<f32>(), vk::ShaderStageFlags::FRAGMENT)),
             )?,
             set_layout,
             sampler,
@@ -145,7 +145,8 @@ impl PostProcess {
         }
     }
 
-    /// Складывает сцену с ореолом в `output`. Картинка уже должна быть
+    /// Складывает сцену с ореолом в `output` и, если нужно, сглаживает края.
+    /// Текст рисуется позже, поэтому остаётся чётким. Картинка уже должна быть
     /// в состоянии `State::COLOR`.
     pub fn record_composite(
         &self,
@@ -155,10 +156,12 @@ impl PostProcess {
         output: vk::ImageView,
         // Размер окна. Картинка мира бывает меньше, тогда она растягивается.
         window: vk::Extent2D,
+        smoothing: bool,
     ) {
         self.composite.bind(device, cmd);
         self.composite
             .bind_sets(device, cmd, &[targets.hdr_set, targets.bloom_sets[0]]);
+        self.composite.push(device, cmd, &f32::from(smoothing));
         draw_fullscreen(device, cmd, output, window, vk::AttachmentLoadOp::DONT_CARE);
     }
 
