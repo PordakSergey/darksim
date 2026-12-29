@@ -27,9 +27,12 @@ impl Scene {
     /// Можно ли шагнуть из клетки в соседнюю и насколько это медленно.
     pub(super) fn walk_cost(&self, from: TilePos, to: TilePos) -> Option<f32> {
         let ground = self.map.get(to.0, to.1)?;
-        if ground.kind == TileKind::Water
-            || (ground.height - self.tile_height(from)).abs() > MAX_STEP
-        {
+        // В брод спускаются по пологому берегу, это не уступ.
+        let level = |tile: TilePos| match self.map.get(tile.0, tile.1)?.kind {
+            TileKind::Ford => Some(map::PLAIN_HEIGHT),
+            _ => Some(self.tile_height(tile)),
+        };
+        if ground.kind.is_water() || (level(to)? - level(from)?).abs() > MAX_STEP {
             return None;
         }
         let slowness = &self.config.settlers.slowness;
@@ -42,7 +45,9 @@ impl Scene {
             }
             Some(Structure::Floor | Structure::Roof) | None => {}
         }
-        let ground = if self.work.has_tree(to) {
+        let ground = if ground.kind == TileKind::Ford {
+            slowness.ford
+        } else if self.work.has_tree(to) {
             slowness.tree
         } else if self.bushes.get(to).is_some() {
             slowness.bush
@@ -323,7 +328,7 @@ mod tests {
             assert_eq!(places.len(), count, "seed {seed}: у каждого своё место");
             for tile in tiles {
                 let kind = scene.map.get(tile.0, tile.1).unwrap().kind;
-                assert!(!matches!(kind, TileKind::Water), "seed {seed}");
+                assert!(!kind.is_wet(), "seed {seed}");
             }
         }
     }
@@ -339,6 +344,39 @@ mod tests {
         scene.build_now(Plan::walls(Area::between((62, 58), (66, 62))));
         scene.build_now(Plan::single(Structure::Door, (66, 60)));
         (scene, (64, 60))
+    }
+
+    /// Река поперёк карты: перейти её можно только по броду.
+    #[test]
+    fn rivers_are_crossed_at_fords() {
+        let mut scene = Scene::empty(map::Map::from_fn(|x, z| {
+            let (kind, height) = match (x, z) {
+                (62..65, 70..72) => (TileKind::Ford, -0.07),
+                (62..65, _) => (TileKind::River, 0.0),
+                _ => (TileKind::Grass, 0.3),
+            };
+            map::Tile { kind, height }
+        }));
+        scene.settlers.push(Settler::new("Проба", (60, 60), 0.3));
+        scene.selection = Some(Selection::Settler(SettlerId(0)));
+        assert_eq!(scene.order_selected((67, 60)), Some(true));
+        let mut has_waded = false;
+        for _ in 0..1000 {
+            scene.update_settlers(0.05);
+            let (x, z) = scene.settlers[0].tile();
+            let kind = scene.map.get(x, z).unwrap().kind;
+            assert!(!kind.is_water(), "{x} {z}");
+            has_waded |= kind == TileKind::Ford;
+            if (x, z) == (67, 60) {
+                break;
+            }
+        }
+        assert!(has_waded);
+        assert_eq!(scene.settlers[0].tile(), (67, 60));
+        // В воду ничего не положить.
+        scene.drop_items((63, 70), crate::world::Item::Logs, 5);
+        let pile = scene.piles().iter().next().unwrap().0;
+        assert!(!scene.map.get(pile.0, pile.1).unwrap().kind.is_wet());
     }
 
     #[test]

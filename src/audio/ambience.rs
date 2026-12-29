@@ -3,7 +3,7 @@
 use glam::Vec3;
 
 use super::{Loop, heard_at};
-use crate::world::{Camera, MeshKind, Scene, Sky, Structure, map};
+use crate::world::{Camera, MeshKind, Scene, Sky, Structure, map, map::TileKind};
 
 /// Факел потрескивает тише очага.
 const TORCH: f32 = 0.35;
@@ -23,6 +23,7 @@ pub fn volumes(scene: &Scene, camera: &Camera) -> [f32; Loop::ALL.len()] {
     Loop::ALL.map(|sound| match sound {
         Loop::Wind => (0.25 + 0.75 * scene.wind.strength()) * (0.45 + 0.55 * height),
         Loop::Sea => (water_share(scene, camera) * 2.2).min(1.0) * (1.0 - 0.6 * height),
+        Loop::River => river(scene, ears),
         Loop::Fire => fire(scene, ears),
         Loop::Magic => {
             let trees = scene.objects.values();
@@ -52,7 +53,14 @@ fn fire(scene: &Scene, ears: Vec3) -> f32 {
     loudest(fires)
 }
 
-/// Какая часть земли вокруг того, на что смотрит камера, покрыта водой.
+fn river(scene: &Scene, ears: Vec3) -> f32 {
+    let tiles = scene.map.tiles();
+    let river = tiles.filter(|(.., tile)| matches!(tile.kind, TileKind::River | TileKind::Ford));
+    loudest(river.map(|(x, z, _)| heard_at(ears, map::tile_center(x as i32, z as i32))))
+}
+
+/// Какая часть земли вокруг того, на что смотрит камера, покрыта морем.
+/// Озёра тихие.
 fn water_share(scene: &Scene, camera: &Camera) -> f32 {
     let radius = (camera.distance() * 0.6).max(8.0);
     let is_water = |number: usize| {
@@ -61,8 +69,7 @@ fn water_share(scene: &Scene, camera: &Camera) -> f32 {
         let away = radius * ((number as f32 + 0.5) / PROBES as f32).sqrt();
         let place = camera.target() + Vec3::new(angle.cos(), 0.0, angle.sin()) * away;
         let tile = map::to_tile_space(place).floor();
-        let tile = scene.map.get(tile.x as i32, tile.y as i32);
-        tile.is_none_or(|tile| tile.kind == map::TileKind::Water)
+        scene.map.waters().is_sea(tile.x as i32, tile.y as i32)
     };
     (0..PROBES).filter(|&number| is_water(number)).count() as f32 / PROBES as f32
 }
@@ -96,6 +103,11 @@ mod tests {
         camera.look_at(map::tile_center(2, 2));
         assert!(volume(&scene, &camera, Loop::Sea) > sea);
         assert_eq!(volume(&scene, &camera, Loop::Fire), 0.0);
+
+        let river = scene.map.tiles().find(|(.., t)| t.kind == TileKind::River);
+        let (x, z, _) = river.expect("на карте есть река");
+        camera.look_at(map::tile_center(x as i32, z as i32));
+        assert!(volume(&scene, &camera, Loop::River) > 0.2);
 
         scene.snow.cover = 1.0;
         assert!(volume(&scene, &camera, Loop::Birds) < birds);

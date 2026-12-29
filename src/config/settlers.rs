@@ -24,6 +24,7 @@ pub struct Slowness {
     pub bed: f32,
     pub snow: f32,
     pub door: f32,
+    pub ford: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -53,6 +54,7 @@ impl Section for SettlersConfig {
             ("bed", self.slowness.bed),
             ("snow", self.slowness.snow),
             ("door", self.slowness.door),
+            ("ford", self.slowness.ford),
         ] {
             // Поиск пути считает обычную клетку самой быстрой.
             ensure!(

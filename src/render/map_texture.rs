@@ -1,5 +1,5 @@
 //! Маленькие картинки «вид сверху на карту»: преграды для света и расстояние
-//! до берега. Меняются редко, только когда меняется сам мир.
+//! до берега, течение. Меняются редко, только когда меняется сам мир.
 
 use anyhow::Result;
 use ash::vk;
@@ -12,12 +12,28 @@ pub struct MapTexture {
 }
 
 impl MapTexture {
-    /// Квадратная картинка со стороной `size`, заполненная нулями.
+    /// Квадратная картинка со стороной `size`, заполненная нулями. В пикселе одно
+    /// число.
     pub fn new(ctx: &mut Context, pool: vk::CommandPool, name: &str, size: usize) -> Result<Self> {
+        Self::with_channels(ctx, pool, name, size, 1)
+    }
+
+    /// То же, но `channels` чисел в пикселе: 1 или 4.
+    pub fn with_channels(
+        ctx: &mut Context,
+        pool: vk::CommandPool,
+        name: &str,
+        size: usize,
+        channels: usize,
+    ) -> Result<Self> {
+        let format = match channels {
+            1 => vk::Format::R8_UNORM,
+            _ => vk::Format::R8G8B8A8_UNORM,
+        };
         let image = Image::new(
             ctx,
             name,
-            vk::Format::R8_UNORM,
+            format,
             vk::Extent2D {
                 width: size as u32,
                 height: size as u32,
@@ -33,7 +49,7 @@ impl MapTexture {
             .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE);
         let sampler = unsafe { ctx.device.create_sampler(&info, None)? };
         let texture = Self { image, sampler };
-        texture.write(ctx, pool, &vec![0; size * size])?;
+        texture.write(ctx, pool, &vec![0; size * size * channels])?;
         Ok(texture)
     }
 

@@ -130,6 +130,7 @@ fn build_mesh(map: &Map, relief: &Relief, xs: Range<usize>, zs: Range<usize>) ->
             add_rock(&mut mesh, relief, x, z);
             continue;
         }
+        add_river_stones(&mut mesh, relief, tile.kind, x, z);
         // Лёгкая «шахматная доска», чтобы были видны границы клеток.
         // На песке её нет: пляж должен выглядеть цельным.
         let is_dark = (x + z) % 2 == 1 && matches!(tile.kind, TileKind::Grass | TileKind::Forest);
@@ -153,7 +154,7 @@ fn is_uniform(map: &Map, x: usize, z: usize) -> bool {
     };
     let here = kind(0, 0);
     // Пляж заходит в воду дальше чем на клетку, поэтому воду проверяем шире.
-    let radius = if here == TileKind::Water { 2 } else { 1 };
+    let radius = if here.is_wet() { 2 } else { 1 };
     (-radius..=radius).all(|dz| (-radius..=radius).all(|dx| kind(dx, dz) == here))
 }
 
@@ -224,6 +225,26 @@ fn add_rock(mesh: &mut MeshData, relief: &Relief, x: usize, z: usize) {
     }
 }
 
+/// Камни в реке: на броде из них тропа, на стремнине изредка валун.
+fn add_river_stones(mesh: &mut MeshData, relief: &Relief, kind: TileKind, x: usize, z: usize) {
+    let (count, share, size) = match kind {
+        TileKind::Ford => (6, 0.85, 0.15),
+        TileKind::River => (1, 0.14, 0.22),
+        _ => return,
+    };
+    for number in 0..count {
+        let chance = |salt| random(12, x, z, number * 10 + salt);
+        if chance(2) > share {
+            continue;
+        }
+        let steps = |value: f32| (value * DETAIL as f32) as usize;
+        let place = (x * DETAIL + steps(chance(0)), z * DETAIL + steps(chance(1)));
+        let center = relief.position(place.0, place.1).with_y(-0.05);
+        let size = size * (0.6 + 0.6 * chance(3));
+        add_stone(mesh, relief, center, size, |salt| chance(5 + salt % 5));
+    }
+}
+
 /// Треугольник со своей нормалью и своим цветом. `ground`: см. `RockShape::color`.
 fn add_facet(mesh: &mut MeshData, relief: &Relief, points: [Vec3; 3], ground: Option<Vec3>) {
     let [a, b, c] = points;
@@ -281,7 +302,7 @@ mod tests {
         let relief = Relief::new(&map);
         let is_plain = |x: usize, z: usize| {
             let kind = map.get(x as i32, z as i32).unwrap().kind;
-            kind != TileKind::Rock && kind != TileKind::Water && is_uniform(&map, x, z)
+            kind != TileKind::Rock && !kind.is_wet() && is_uniform(&map, x, z)
         };
         let mut checked = 0;
         for z in 1..MAP_SIZE - 1 {

@@ -28,7 +28,7 @@ impl Grass {
         density: f32,
     ) -> Result<Self> {
         let mut batches = Vec::new();
-        for kind in [MeshKind::GrassShort, MeshKind::GrassTall] {
+        for kind in Tuft::KINDS {
             let instances: Vec<Instance> = tufts
                 .iter()
                 .filter(|tuft| tuft.mesh == kind)

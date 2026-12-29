@@ -79,6 +79,9 @@ pub enum MeshKind {
     Berries,
     GrassShort,
     GrassTall,
+    /// Камыш у берега озера и кувшинки на воде.
+    Reed,
+    Lily,
     // Части поселенца (см. `settlers/body.rs`).
     SettlerBody,
     /// Накидка с капюшоном: у каждого своего цвета.
@@ -104,7 +107,7 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 55] = [
         Self::Cube,
         Self::Plane,
         Self::Spruce,
@@ -142,6 +145,8 @@ impl MeshKind {
         Self::Berries,
         Self::GrassShort,
         Self::GrassTall,
+        Self::Reed,
+        Self::Lily,
         Self::SettlerBody,
         Self::SettlerCloak,
         Self::SettlerArm,
@@ -178,6 +183,7 @@ impl MeshKind {
             // Трава низкая, а изгиб растёт с высотой, поэтому числа большие.
             Self::GrassShort => 26.0,
             Self::GrassTall => 13.0,
+            Self::Reed => 2.6,
             _ => 0.0,
         }
     }

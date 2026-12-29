@@ -249,12 +249,12 @@ mod tests {
         scene.execute(Plan::Gather(near(-20, -20, 20, 20)));
         scene.execute(Plan::Stock(near(2, 5, 5, 6)));
         scene.execute(Plan::Farm(near(-6, 4, -3, 6)));
-        scene.build_now(Plan::walls(near(5, -3, 9, 1)));
-        scene.build_now(Plan::single(Structure::Door, (x + 5, z - 1)));
-        scene.build_now(Plan::single(Structure::Hearth, (x + 7, z - 1)));
-        scene.build_now(Plan::roof(near(5, -3, 7, 1)));
-        scene.execute(Plan::roof(near(8, -3, 9, 1)));
-        scene.execute(Plan::floor(near(6, -2, 8, 0)).in_stone());
+        scene.build_now(Plan::walls(near(3, -2, 7, 2)));
+        scene.build_now(Plan::single(Structure::Door, (x + 3, z)));
+        scene.build_now(Plan::single(Structure::Hearth, (x + 5, z)));
+        scene.build_now(Plan::roof(near(3, -2, 5, 2)));
+        scene.execute(Plan::roof(near(6, -2, 7, 2)));
+        scene.execute(Plan::floor(near(4, -1, 6, 1)).in_stone());
         scene.change_duty(SettlerId(0), Duty::Mine, 1);
         scene.change_duty(SettlerId(1), Duty::Build, -1);
         advance(&mut scene, 150);

@@ -1,4 +1,4 @@
-//! Звуки по кругу: ветер, море, огонь, магия, сверчки и птицы.
+//! Звуки по кругу: ветер, море, река, огонь, магия, сверчки и птицы.
 
 use std::f32::consts::TAU;
 
@@ -8,6 +8,7 @@ use super::synth::{Band, Rng, Track};
 pub enum Loop {
     Wind,
     Sea,
+    River,
     Fire,
     Magic,
     Crickets,
@@ -18,9 +19,10 @@ pub enum Loop {
 const OVERLAP: f32 = 1.5;
 
 impl Loop {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Wind,
         Self::Sea,
+        Self::River,
         Self::Fire,
         Self::Magic,
         Self::Crickets,
@@ -32,6 +34,7 @@ impl Loop {
         match self {
             Self::Wind => 0.30,
             Self::Sea => 0.34,
+            Self::River => 0.22,
             Self::Fire => 0.42,
             Self::Magic => 0.20,
             Self::Crickets => 0.07,
@@ -44,6 +47,7 @@ impl Loop {
         match self {
             Self::Wind => 17.0,
             Self::Sea => 19.0,
+            Self::River => 13.0,
             Self::Fire => 11.0,
             Self::Magic => 12.0,
             Self::Crickets => 9.0,
@@ -99,6 +103,28 @@ impl Loop {
                                 high: 5000.0,
                             },
                         )
+                    });
+                }
+            }
+            Self::River => {
+                // Ровный шум струи, а поверх него бульканье между камнями.
+                track.hiss(rng, |t| {
+                    let rush = 0.6 * wave(t, 5.0, 0.0) + 0.4 * wave(t, 11.0, 0.3);
+                    let high = 1100.0 + 500.0 * rush;
+                    (0.45 + 0.20 * rush, Band { low: 260.0, high })
+                });
+                for _ in 0..240 {
+                    let at = rng.range(0.0, length + OVERLAP - 0.2);
+                    let loud = rng.range(0.02, 0.10);
+                    let pitch = rng.range(330.0, 1050.0);
+                    let long = rng.range(0.03, 0.09);
+                    track.add(at, |t| {
+                        if t > long {
+                            return 0.0;
+                        }
+                        // Пузырёк лопается: звук коротко взлетает вверх.
+                        let shape = (t / long * std::f32::consts::PI).sin();
+                        loud * shape * (TAU * pitch * (t + 3.0 * t * t)).sin()
                     });
                 }
             }

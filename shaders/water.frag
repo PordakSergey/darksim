@@ -12,6 +12,9 @@ layout(set = 1, binding = 0) uniform sampler2D reflection;
 // Расстояние до берега (см. src/world/map/shore.rs).
 layout(set = 1, binding = 1) uniform sampler2D shore_map;
 
+// Какая это вода (см. src/world/map/waters.rs): rg течение, b озеро или река, a брод.
+layout(set = 1, binding = 2) uniform sampler2D kind_map;
+
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in float in_distance;
 
@@ -25,6 +28,11 @@ const vec3 DEEP = vec3(0.010, 0.026, 0.036);
 const vec3 SHALLOW = vec3(0.050, 0.090, 0.082);
 const vec3 BOTTOM = vec3(0.150, 0.130, 0.095);
 const vec3 FOAM = vec3(0.50, 0.53, 0.54);
+
+// Озёра и реки: вода темнее и зеленее, дно илистое.
+const vec3 LAKE_DEEP = vec3(0.008, 0.021, 0.018);
+const vec3 LAKE_SHALLOW = vec3(0.034, 0.052, 0.030);
+const vec3 LAKE_BOTTOM = vec3(0.082, 0.074, 0.050);
 
 const int WAVES = 12;
 const float LONGEST_WAVE = 6.5; // метры
@@ -95,6 +103,38 @@ float foam_at(vec2 point, float shore, float time) {
     return smoothstep(1.0 - amount, 1.5 - amount, lace);
 }
 
+// ---- Течение ----
+
+// Струи: шум, вытянутый вдоль течения.
+float streaks(vec2 point, vec2 direction) {
+    float sum = 0.0;
+    for (int i = -2; i <= 2; i++) {
+        sum += noise((point + direction * float(i) * 0.20) * 3.6);
+    }
+    return sum / 5.0;
+}
+
+// Рябь реки: наклон поверхности (xy) и сами струи (z). Узор плывёт по течению.
+// Но если везти его бесконечно, на поворотах он растянется в нитки. Поэтому
+// два узора по очереди возвращаются назад, и видно всегда тот, что не вернулся.
+vec3 stream(vec2 point, vec2 flow, float time) {
+    const float PERIOD = 2.4;
+    const float SPEED = 1.1;
+    vec2 direction = normalize(flow);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 2; i++) {
+        float turn = time / PERIOD + 0.5 * float(i) + noise(point * 0.4) * 0.6;
+        float phase = fract(turn);
+        vec2 place = point - flow * SPEED * PERIOD * (phase - 0.5) + float(i) * 31.7;
+        float here = streaks(place, direction);
+        const float STEP = 0.07;
+        vec2 slope = vec2(streaks(place + vec2(STEP, 0.0), direction),
+            streaks(place + vec2(0.0, STEP), direction)) - here;
+        sum += vec3(slope / STEP, here) * (1.0 - abs(phase * 2.0 - 1.0));
+    }
+    return sum;
+}
+
 void main() {
     vec2 point = in_position.xz;
     float time = globals.camera.w;
@@ -102,13 +142,24 @@ void main() {
     float footprint = max(length(dFdx(point)), length(dFdy(point)));
 
     float map_length = float(textureSize(shore_map, 0).x) * SHORE_CELL;
+    vec4 kind = texture(kind_map, point / map_length + 0.5);
+    float inland = kind.b;
+    float ford = smoothstep(0.15, 0.50, kind.a);
+    vec2 flow = kind.rg * 2.0 - 1.0;
+    float current = smoothstep(0.10, 0.60, length(flow));
+
     // Берег сложен из квадратных клеток. Искажаем расстояние шумом, чтобы
     // отмель под водой не повторяла их углы.
     float shore = texture(shore_map, point / map_length + 0.5).r * SHORE_RANGE;
     float rough_shore = shore * (0.75 + 0.5 * noise(point * 0.8));
 
+    // Река узкая, но глубокая: дно видно только у самого берега.
+    rough_shore *= mix(1.0, 2.2, current * (1.0 - ford));
+
     // У берега волны ниже: им не хватает глубины.
     float height = (0.30 + 0.90 * wind) * mix(0.35, 1.0, smoothstep(0.0, 3.0, shore));
+    // Озеро маленькое: ветру негде разогнать волну.
+    height *= mix(1.0, 0.36, inland);
     // Полосы ряби и затишья: ветер касается воды неравномерно.
     float ripple = patches(point * 0.021 + vec2(time * 0.010, -time * 0.006));
     height *= mix(0.60, 1.50, smoothstep(0.28, 0.72, ripple));
@@ -117,6 +168,13 @@ void main() {
     vec2 broad;
     vec3 wave = waves(point, footprint, time, broad) * height;
     broad *= height;
+    float streak = 0.0;
+    if (current > 0.0) {
+        // Издалека струй не различить, там они только рябили бы.
+        vec3 rush = stream(point, flow, time) * vec3(vec2(1.0 - smoothstep(0.05, 0.20, footprint)), 1.0);
+        wave.xy += rush.xy * current * mix(0.10, 0.22, ford);
+        streak = rush.z * current;
+    }
     vec3 normal = normalize(vec3(-wave.x, 1.0, -wave.y));
     vec3 to_camera = normalize(globals.camera.xyz - in_position);
 
@@ -127,14 +185,15 @@ void main() {
     vec3 light = globals.ambient.rgb + sun * sun_height + local;
 
     // Толща воды: чем глубже, тем меньше видно дно и тем темнее.
-    vec3 body = mix(SHALLOW, DEEP, 1.0 - exp(-rough_shore * 0.55));
+    vec3 body = mix(mix(SHALLOW, LAKE_SHALLOW, inland), mix(DEEP, LAKE_DEEP, inland),
+        1.0 - exp(-rough_shore * mix(0.55, 0.95, inland)));
     // Глубина и муть не везде одинаковы, море издалека пятнистое.
     body *= 0.80 + 0.45 * patches(point * 0.012 + 5.0);
-    float clearness = exp(-rough_shore * 1.5);
+    float clearness = max(exp(-rough_shore * 1.5), ford * 0.85);
     // Волны собирают свет на дне в дрожащие светлые линии.
     float caustics = pow(1.0 - abs(noise(point * 2.2 + wave.xy * 3.0 + time * 0.25)
         - noise(point * 2.2 - time * 0.21)), 9.0);
-    vec3 bottom = BOTTOM * (0.75 + 0.7 * caustics * lit);
+    vec3 bottom = mix(BOTTOM, LAKE_BOTTOM, inland) * (0.75 + 0.7 * caustics * lit);
     vec3 color = mix(body, bottom, clearness * 0.8) * light;
     // Гребни немного просвечивают.
     color += SHALLOW * light * max(wave.z, 0.0) * 1.1;
@@ -171,10 +230,15 @@ void main() {
         }
     }
 
-    float foam = foam_at(point, shore, time);
+    // Прибой бывает только у моря.
+    float foam = foam_at(point, shore, time) * (1.0 - inland);
     // Барашки на открытой воде при сильном ветре.
     float caps = smoothstep(0.45, 0.80, wave.z) * smoothstep(0.55, 0.95, wind);
     foam = max(foam, caps * noise(point * 5.0 + time * 0.3) * 0.7);
+    foam *= 1.0 - inland;
+    // На реке пенятся струи: на глубине чуть, на камнях брода сильно.
+    float froth = smoothstep(mix(0.68, 0.58, ford), mix(0.90, 0.84, ford), streak);
+    foam = max(foam, froth * mix(0.30, 0.55, ford));
     color = mix(color, FOAM * light, foam * 0.85);
 
     float fog = smoothstep(FOG_START, FOG_END, in_distance);

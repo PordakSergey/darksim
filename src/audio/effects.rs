@@ -9,6 +9,7 @@ pub enum Effect {
     StepWood,
     StepStone,
     StepSnow,
+    StepWater,
     Axe,
     Pickaxe,
     HammerWood,
@@ -35,11 +36,12 @@ const fn band(low: f32, high: f32) -> Band {
 }
 
 impl Effect {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::StepGrass,
         Self::StepWood,
         Self::StepStone,
         Self::StepSnow,
+        Self::StepWater,
         Self::Axe,
         Self::Pickaxe,
         Self::HammerWood,
@@ -68,6 +70,7 @@ impl Effect {
             Sound::Step(Surface::Wood) => Self::StepWood,
             Sound::Step(Surface::Stone) => Self::StepStone,
             Sound::Step(Surface::Snow) => Self::StepSnow,
+            Sound::Step(Surface::Water) => Self::StepWater,
             Sound::Axe => Self::Axe,
             Sound::Pickaxe => Self::Pickaxe,
             Sound::Hammer(Material::Wood) => Self::HammerWood,
@@ -91,7 +94,11 @@ impl Effect {
     /// а шаги слышны чаще всего.
     pub fn variants(self) -> u32 {
         match self {
-            Self::StepGrass | Self::StepWood | Self::StepStone | Self::StepSnow => 8,
+            Self::StepGrass
+            | Self::StepWood
+            | Self::StepStone
+            | Self::StepSnow
+            | Self::StepWater => 8,
             _ => 3,
         }
     }
@@ -101,7 +108,7 @@ impl Effect {
         match self {
             // Шагов много, они не должны заглушать остальное.
             Self::StepGrass | Self::StepSnow => 0.08,
-            Self::StepWood | Self::StepStone => 0.11,
+            Self::StepWood | Self::StepStone | Self::StepWater => 0.11,
             Self::Rustle | Self::Bite => 0.30,
             Self::Hoe | Self::PutFood => 0.42,
             Self::PutWood | Self::PutStone | Self::Door => 0.45,
@@ -145,6 +152,15 @@ impl Effect {
             Self::StepSnow => {
                 track.crunch(rng, 0.0, 0.15, 60, band(1500.0, 6000.0 * k), 0.8);
                 track.burst(rng, 0.0, band(250.0, 1100.0), 0.5, 0.030, 0.045);
+            }
+            Self::StepWater => {
+                // Плеск и несколько пузырьков вслед.
+                track.burst(rng, 0.0, band(350.0, 2600.0 * k), 0.8, 0.018, 0.050);
+                track.burst(rng, 0.07, band(900.0, 4500.0), 0.3, 0.020, 0.040);
+                for at in [0.05, 0.11, 0.16] {
+                    let pitch = rng.range(420.0, 900.0);
+                    track.ring(at, &[(pitch, 0.35, 0.016)]);
+                }
             }
             Self::Axe => {
                 track.burst(rng, 0.0, band(500.0, 6500.0), 0.8, 0.0008, 0.007);
@@ -337,6 +353,7 @@ impl Effect {
         match self {
             Self::StepWood | Self::StepStone | Self::Click => 0.25,
             Self::StepGrass | Self::StepSnow | Self::HammerWood | Self::HammerStone => 0.35,
+            Self::StepWater => 0.40,
             Self::Axe | Self::Pickaxe | Self::Hoe | Self::Bite => 0.45,
             Self::Rustle | Self::PutWood | Self::PutStone | Self::PutFood => 0.45,
             Self::BuiltWood | Self::BuiltStone | Self::Accept | Self::Refuse => 0.55,

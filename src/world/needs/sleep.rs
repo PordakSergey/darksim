@@ -63,6 +63,7 @@ impl Scene {
     /// Можно ли лечь прямо здесь: ничего не мешает и не построят поверх.
     pub(super) fn is_flat(&self, tile: TilePos) -> bool {
         self.walk_cost(tile, tile).is_some()
+            && !self.is_ford(tile)
             && !self.work.has_tree(tile)
             && self.piles().get(tile).is_none()
             && !self.stockpile().contains(tile)

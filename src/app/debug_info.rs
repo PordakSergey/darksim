@@ -163,7 +163,10 @@ impl DebugInfo<'_> {
             return write!(out, "за краем карты");
         };
         let kind = match tile.kind {
-            TileKind::Water => "вода",
+            TileKind::Water if self.scene.map.waters().is_sea(x, z) => "море",
+            TileKind::Water => "озеро",
+            TileKind::River => "река",
+            TileKind::Ford => "брод",
             TileKind::Sand => "песок",
             TileKind::Grass => "трава",
             TileKind::Forest => "лес",

@@ -15,16 +15,18 @@ use super::{
     map_texture::MapTexture,
     pipeline::{Blend, Pipeline, PipelineDesc},
 };
-use crate::world::map::{Relief, SHORE_SIZE, shore_distance};
+use crate::world::map::{MAP_SIZE, Map, Relief, SHORE_SIZE, WaterInfo, shore_distance};
 
 const VERTEX_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/water.vert.spv"));
 const FRAGMENT_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/water.frag.spv"));
 
 pub struct Water {
     shore: MapTexture,
+    /// Где озеро, где река и куда она течёт.
+    kinds: MapTexture,
     set_layout: vk::DescriptorSetLayout,
     pool: vk::DescriptorPool,
-    /// Таблица шейдера: отражение и расстояние до берега.
+    /// Таблица шейдера: отражение, расстояние до берега и вид воды.
     set: vk::DescriptorSet,
     pipeline: Pipeline,
 }
@@ -38,10 +40,10 @@ impl Water {
     ) -> Result<Self> {
         let shore = MapTexture::new(ctx, pool, "расстояние до берега", SHORE_SIZE)?;
         let fragment = vk::ShaderStageFlags::FRAGMENT;
-        let set_layout =
-            descriptors::create_layout(ctx, &[(TEXTURE, fragment), (TEXTURE, fragment)])?;
-        let (descriptor_pool, sets) =
-            descriptors::create_sets(ctx, set_layout, &[TEXTURE, TEXTURE], 1)?;
+        let kinds = MapTexture::with_channels(ctx, pool, "вид воды", MAP_SIZE, 4)?;
+        let set_layout = descriptors::create_layout(ctx, &[(TEXTURE, fragment); 3])?;
+        let (descriptor_pool, sets) = descriptors::create_sets(ctx, set_layout, &[TEXTURE; 3], 1)?;
+        descriptors::write_texture(ctx, sets[0], 2, kinds.image.views[0], kinds.sampler);
         descriptors::write_texture(ctx, sets[0], 1, shore.image.views[0], shore.sampler);
         let pipeline = Pipeline::new(
             ctx,
@@ -60,6 +62,7 @@ impl Water {
         )?;
         Ok(Self {
             shore,
+            kinds,
             set_layout,
             pool: descriptor_pool,
             set: sets[0],
@@ -67,7 +70,15 @@ impl Water {
         })
     }
 
-    pub fn set_map(&self, ctx: &mut Context, pool: vk::CommandPool, relief: &Relief) -> Result<()> {
+    pub fn set_map(
+        &self,
+        ctx: &mut Context,
+        pool: vk::CommandPool,
+        map: &Map,
+        relief: &Relief,
+    ) -> Result<()> {
+        let kinds: Vec<u8> = map.waters().info().iter().flat_map(pack).collect();
+        self.kinds.write(ctx, pool, &kinds)?;
         self.shore.write(ctx, pool, &shore_distance(relief))
     }
 
@@ -93,5 +104,19 @@ impl Water {
                 .destroy_descriptor_set_layout(self.set_layout, None);
         }
         self.shore.destroy(ctx);
+        self.kinds.destroy(ctx);
     }
+}
+
+/// Пиксель картинки: течение (от -1 до 1 в одном байте), озеро, брод.
+/// Распаковывает `shaders/water.frag`.
+fn pack(water: &WaterInfo) -> [u8; 4] {
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let signed = |value: f32| byte(value * 0.5 + 0.5);
+    [
+        signed(water.flow.x),
+        signed(water.flow.y),
+        byte(water.inland),
+        byte(water.ford),
+    ]
 }

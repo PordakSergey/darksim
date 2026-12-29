@@ -19,10 +19,20 @@ const SEED: i32 = 404;
 /// Выгоревшая трава: в неё уходит часть пучков.
 const DRY: Vec3 = Vec3::new(0.135, 0.120, 0.062);
 
+/// Пучок травы, камыш или кувшинка.
 pub struct Tuft {
     pub mesh: MeshKind,
     pub transform: Mat4,
     pub color: Vec3,
+}
+
+impl Tuft {
+    pub const KINDS: [MeshKind; 4] = [
+        MeshKind::GrassShort,
+        MeshKind::GrassTall,
+        MeshKind::Reed,
+        MeshKind::Lily,
+    ];
 }
 
 /// Выращивает траву на всей карте. Под постройками её прячет
@@ -41,7 +51,8 @@ pub fn grow(map: &Map, relief: &Relief) -> Vec<Tuft> {
             TileKind::Forest => (0.55, 0.16),
             // На песке лишь редкие кустики.
             TileKind::Sand => (0.06, 0.60),
-            TileKind::Rock | TileKind::Stone | TileKind::Water => continue,
+            TileKind::Rock | TileKind::Stone => continue,
+            TileKind::Water | TileKind::River | TileKind::Ford => continue,
         };
         for slot in 0..SLOTS * SLOTS {
             let chance = |salt: u32| random(SEED, x, z, slot * 16 + salt);
@@ -105,7 +116,7 @@ mod tests {
             let place = tuft.transform.w_axis.truncate();
             let tile = to_tile_space(place).floor();
             let kind = map.get(tile.x as i32, tile.y as i32).unwrap().kind;
-            assert!(!matches!(kind, TileKind::Rock | TileKind::Water));
+            assert!(kind != TileKind::Rock && !kind.is_wet());
         }
         // Первая половина списка покрывает всю карту, а не её часть.
         let first = &all[..all.len() / 2];

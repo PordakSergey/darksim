@@ -97,6 +97,11 @@ impl Others {
 
 /// Сколько ближайших мест проверить, прежде чем решить, что дойти нельзя.
 const CANDIDATES: usize = 4;
+/// А если дорога до ближайшего идёт в обход озера или скал, то смотрим и на
+/// столько следующих: до них может оказаться ближе.
+const DETOUR_CANDIDATES: usize = 10;
+/// Во сколько раз дорога длиннее прямой, чтобы считаться обходом.
+const DETOUR: f32 = 1.8;
 /// Сколько клеток проверить, выбирая дело. Приказ игрока ищет дорогу без предела.
 pub(super) const SEARCH_LIMIT: usize = 4000;
 /// Через сколько секунд снова искать работу, если ничего не нашлось. Поиск
@@ -372,8 +377,27 @@ impl Scene {
             (away as f32).sqrt() / appeal(place)
         };
         places.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
-        let mut places = places.into_iter().take(CANDIDATES);
-        places.find_map(|(tile, place)| Some((place, path(tile)?)))
+        let mut best: Option<(f32, T, Vec<TilePos>)> = None;
+        for (number, candidate) in places.into_iter().take(DETOUR_CANDIDATES).enumerate() {
+            let straight = distance(&candidate);
+            // Дорога не бывает короче прямой, значит, лучше уже не найти.
+            let is_hopeless = best
+                .as_ref()
+                .is_some_and(|(length, ..)| straight >= *length);
+            if is_hopeless || (best.is_none() && number >= CANDIDATES) {
+                break;
+            }
+            let (tile, place) = candidate;
+            let Some(path) = path(tile) else { continue };
+            let length = path.len() as f32 / appeal(&place);
+            if length <= straight * DETOUR + 4.0 && best.is_none() {
+                return Some((place, path));
+            }
+            if best.as_ref().is_none_or(|(least, ..)| length < *least) {
+                best = Some((length, place, path));
+            }
+        }
+        best.map(|(_, place, path)| (place, path))
     }
 
     /// Путь в саму клетку.

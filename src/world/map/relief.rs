@@ -14,7 +14,10 @@ use glam::{Vec2, Vec3};
 
 use crate::world::area::TilePos;
 
-use super::{MAP_LENGTH, MAP_SIZE, Map, PLAIN_HEIGHT, TILE_SIZE, TileKind, rocks::RockShape};
+use super::{
+    MAP_LENGTH, MAP_SIZE, Map, PLAIN_HEIGHT, TILE_SIZE, TileKind, rivers::FORD_HEIGHT,
+    rocks::RockShape,
+};
 
 /// Шагов сетки в стороне клетки.
 pub const DETAIL: usize = 4;
@@ -26,6 +29,10 @@ const STEP: f32 = TILE_SIZE / DETAIL as f32;
 const REACH: f32 = 3.0;
 /// Насколько круто пляж уходит вниз: метров вниз на метр в сторону.
 const BEACH_SLOPE: f32 = 0.55;
+/// То же у озёр и рек: берег круче, пляжа нет.
+const BANK_SLOPE: f32 = 0.90;
+/// Земля у озера и реки: сырая и тёмная.
+const MUD: Vec3 = Vec3::new(0.066, 0.062, 0.040);
 /// Насколько извилист берег, метры в каждую сторону.
 const WIGGLE: f32 = 0.45;
 
@@ -160,8 +167,14 @@ impl Relief {
             let place = point(x, z);
             let bend = 0.7 * noise(place, 0.32) + 0.3 * noise(place + 50.0, 1.1);
             // На самой суше берег не гуляет, только за её пределами.
-            let shift = bend * WIGGLE * (from_land * 3.0).min(1.0);
-            let height = PLAIN_HEIGHT - (from_land + shift).max(0.0) * BEACH_SLOPE;
+            let water = map.waters().at(place);
+            let shallow = smooth_step(0.15, 0.50, water.ford);
+            let shift = bend * WIGGLE * (from_land * 3.0).min(1.0) * (1.0 - shallow);
+            let slope = BEACH_SLOPE + (BANK_SLOPE - BEACH_SLOPE) * water.inland;
+            let height = PLAIN_HEIGHT - (from_land + shift).max(0.0) * slope;
+            // На броде дно поднимается почти до поверхности.
+            let ford = shallow * (exact / 0.4).min(1.0);
+            let height = height + (FORD_HEIGHT - height) * ford;
             let inside = inside_rock[index];
             let height = height + rocks.height(place, inside, bulk[index]);
             heights.push(height);
@@ -170,7 +183,8 @@ impl Relief {
             // Границу песка и травы тоже делаем неровной.
             let warp = Vec2::new(noise(place + 200.0, 0.8), noise(place + 300.0, 0.8)) * 0.35;
             let grain = 1.0 + 0.05 * noise(place, 3.0) + 0.06 * noise(place, 0.12);
-            let ground = ground_color(map, place + warp) * near_rock(map, place);
+            let shore = TileKind::Sand.color().lerp(MUD, water.inland);
+            let ground = ground_color(map, place + warp, shore) * near_rock(map, place);
             colors.push(ground * grain * wetness(height));
         }
         Self {
@@ -225,18 +239,17 @@ fn kind_at(map: &Map, place: Vec2) -> TileKind {
         .map_or(TileKind::Water, |tile| tile.kind)
 }
 
-/// Цвет смешивается из соседних клеток. На месте воды у берега песок, а под
+/// Цвет смешивается из соседних клеток. На месте воды дно (`shore`), а под
 /// скалой та же земля, что вокруг: она видна у самого подножия.
-fn ground_color(map: &Map, place: Vec2) -> Vec3 {
+fn ground_color(map: &Map, place: Vec2, shore: Vec3) -> Vec3 {
     let mut sum = Vec3::ZERO;
     let mut count = 0.0;
     for offset in around(0.4) {
-        let kind = match kind_at(map, place + offset) {
+        sum += match kind_at(map, place + offset) {
             TileKind::Rock => continue,
-            TileKind::Water => TileKind::Sand,
-            kind => kind,
+            kind if kind.is_water() => shore,
+            kind => kind.color(),
         };
-        sum += kind.color();
         count += 1.0;
     }
     if count > 0.0 {
@@ -258,6 +271,12 @@ fn around(radius: f32) -> [Vec2; 9] {
     std::array::from_fn(|i| Vec2::new((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0) * radius)
 }
 
+/// Плавный переход от 0 к 1, пока `value` растёт от `from` до `to`.
+fn smooth_step(from: f32, to: f32, value: f32) -> f32 {
+    let share = ((value - from) / (to - from)).clamp(0.0, 1.0);
+    share * share * (3.0 - 2.0 * share)
+}
+
 /// У самой воды песок мокрый и потому тёмный.
 fn wetness(height: f32) -> f32 {
     let dry = ((height + 0.01) / 0.085).clamp(0.0, 1.0);
@@ -267,7 +286,7 @@ fn wetness(height: f32) -> f32 {
 /// Расстояние от каждой точки до ближайшей клетки суши, но не больше `REACH`.
 fn distance_to_land(map: &Map, window: Window) -> Vec<f32> {
     let mut distance = vec![REACH; window.width * window.height];
-    window.clear_tiles(map, &mut distance, |kind| kind != TileKind::Water);
+    window.clear_tiles(map, &mut distance, |kind| !kind.is_wet());
     spread_distance(&mut distance, window.width, STEP);
     distance
 }
@@ -379,6 +398,11 @@ mod tests {
             let relief = Relief::new(&map);
             for (x, z, tile) in map.land() {
                 if tile.kind == TileKind::Rock {
+                    continue;
+                }
+                if tile.kind == TileKind::Ford {
+                    let bottom = relief.height(x * DETAIL + 2, z * DETAIL + 2);
+                    assert!((-0.45..0.05).contains(&bottom), "{seed}: {x} {z} {bottom}");
                     continue;
                 }
                 let middle = relief.height(x * DETAIL + 2, z * DETAIL + 2);

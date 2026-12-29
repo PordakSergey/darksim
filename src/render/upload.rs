@@ -50,7 +50,9 @@ pub fn write_image(
     data: &[u8],
 ) -> Result<()> {
     let pixels = image.extent.width as usize * image.extent.height as usize;
-    ensure!(data.len() == pixels, "неверный размер картинки");
+    // В пикселе один байт или четыре.
+    let is_whole = data.len() == pixels || data.len() == pixels * 4;
+    ensure!(is_whole, "неверный размер картинки");
     let mut staging = Buffer::staging(ctx, data)?;
     submit_and_wait(ctx, pool, |device, cmd| {
         let start = image.barrier(0..1, State::SAMPLED.discarded(), State::COPY_TARGET);

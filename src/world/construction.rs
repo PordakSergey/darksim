@@ -223,8 +223,13 @@ impl Scene {
         ground.is_some_and(|ground| match ground.kind {
             TileKind::Grass | TileKind::Sand | TileKind::Stone => true,
             TileKind::Forest => !self.work.has_tree(tile),
-            TileKind::Rock | TileKind::Water => false,
+            TileKind::Rock | TileKind::Water | TileKind::River | TileKind::Ford => false,
         })
+    }
+
+    pub(super) fn is_ford(&self, tile: TilePos) -> bool {
+        let ground = self.map.get(tile.0, tile.1);
+        ground.is_some_and(|ground| ground.kind == TileKind::Ford)
     }
 
     pub(super) fn tile_height(&self, tile: TilePos) -> f32 {

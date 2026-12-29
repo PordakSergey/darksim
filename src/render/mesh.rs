@@ -75,6 +75,8 @@ impl MeshData {
             MeshKind::Snowflake => Ok(Self::snowflake()),
             MeshKind::GrassShort => model::load(model::GRASS_SHORT).map(Self::with_ground_light),
             MeshKind::GrassTall => model::load(model::GRASS_TALL).map(Self::with_ground_light),
+            MeshKind::Reed => model::load(model::REED).map(Self::with_ground_light),
+            MeshKind::Lily => model::load(model::LILY).map(Self::with_ground_light),
             MeshKind::SettlerBody => model::load(model::SETTLER_BODY),
             MeshKind::SettlerCloak => model::load(model::SETTLER_CLOAK),
             MeshKind::SettlerArm => model::load(model::SETTLER_ARM),
@@ -220,6 +222,7 @@ impl GpuMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::Tuft;
 
     #[test]
     fn sizes() {
@@ -234,7 +237,7 @@ mod tests {
     #[test]
     fn winding_matches_normals() {
         // У травы нормали намеренно не совпадают с гранями.
-        let is_grass = |kind| matches!(kind, MeshKind::GrassShort | MeshKind::GrassTall);
+        let is_grass = |kind| Tuft::KINDS.contains(&kind);
         for kind in MeshKind::ALL.into_iter().filter(|&kind| !is_grass(kind)) {
             let mesh = MeshData::new(kind).unwrap();
             // Листва освещена как мягкий объём: у сердцевины нормали сглажены, а

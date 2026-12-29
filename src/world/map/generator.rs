@@ -3,12 +3,16 @@
 //! Шум: функция, которая каждой точке даёт «случайное» число, причём у соседних
 //! точек числа близкие. Поэтому получаются плавные холмы, а не рябь.
 //! Берём два независимых шума, высоту и влажность, и по ним решаем,
-//! что на клетке: вода, песок, трава, лес или скала.
+//! что на клетке: вода, песок, трава, лес или скала. Озёра и реки добавляет
+//! `rivers.rs`.
 
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::Vec2;
 
-use super::{MAP_SIZE, Map, PLAIN_HEIGHT, Tile, TileKind, WATER_LEVEL};
+use super::{
+    MAP_SIZE, Map, PLAIN_HEIGHT, Tile, TileKind, WATER_LEVEL,
+    rivers::{plain, shape_waters},
+};
 
 /// Чем больше частота, тем мельче острова и холмы.
 const HEIGHT_FREQUENCY: f32 = 0.022;
@@ -30,13 +34,29 @@ pub fn generate(seed: i32) -> Map {
     // Другой seed, иначе влажность повторяла бы высоту.
     let moisture_noise = noise(seed ^ 0x5EED, MOISTURE_FREQUENCY);
 
-    Map::from_fn(|x, z| {
+    let places = (0..MAP_SIZE * MAP_SIZE).map(|index| (index % MAP_SIZE, index / MAP_SIZE));
+    let mut tiles = Vec::new();
+    // Чем станет клетка, если воду на ней засыпать.
+    let mut land = Vec::new();
+    for (x, z) in places {
         let (nx, nz) = (x as f32, z as f32);
         // Шум примерно от -1 до 1. Сдвиг вверх добавляет суши.
         let height = height_noise.get_noise_2d(nx, nz) + 0.35 - edge_falloff(x, z);
         let moisture = moisture_noise.get_noise_2d(nx, nz);
-        classify(height, moisture)
-    })
+        tiles.push(classify(height, moisture));
+        land.push(plain(growth(moisture)));
+    }
+    shape_waters(&mut tiles, seed, &moisture_noise, &land);
+    Map::from_tiles(tiles)
+}
+
+/// Лес там, где влажно, а где суше, трава.
+fn growth(moisture: f32) -> TileKind {
+    if moisture > FOREST_MOISTURE {
+        TileKind::Forest
+    } else {
+        TileKind::Grass
+    }
 }
 
 fn noise(seed: i32, frequency: f32) -> FastNoiseLite {
@@ -66,12 +86,7 @@ fn classify(height: f32, moisture: f32) -> Tile {
         (TileKind::Sand, PLAIN_HEIGHT)
     } else if height < MOUNTAIN {
         // Равнина плоская, и песок с ней вровень: на границе удобно строить.
-        let kind = if moisture > FOREST_MOISTURE {
-            TileKind::Forest
-        } else {
-            TileKind::Grass
-        };
-        (kind, PLAIN_HEIGHT)
+        (growth(moisture), PLAIN_HEIGHT)
     } else {
         let steps = 1.0 + ((height - MOUNTAIN) / 0.12).floor().min(4.0);
         (TileKind::Rock, PLAIN_HEIGHT + steps * ROCK_STEP)
@@ -103,6 +118,42 @@ mod tests {
                 assert!(!on_edge || tile.kind == TileKind::Water, "seed {seed}");
             }
         }
+    }
+
+    /// Рисует карты в файл: удобно смотреть, что получается.
+    /// cargo test draw_maps -- --ignored
+    #[test]
+    #[ignore = "только по просьбе: пишет картинку на диск"]
+    fn draw_maps() {
+        const COLUMNS: usize = 6;
+        const SCALE: usize = 3;
+        let side = MAP_SIZE * SCALE + 6;
+        let (width, height) = (side * COLUMNS, side * 4);
+        let mut pixels = vec![0u8; width * height * 3];
+        for number in 0..COLUMNS * 4 {
+            let map = generate(number as i32 + 1);
+            for (x, z, tile) in map.tiles() {
+                let color = match tile.kind {
+                    TileKind::Water if map.waters().is_sea(x as i32, z as i32) => [25, 50, 80],
+                    TileKind::Water => [60, 130, 150],
+                    TileKind::River => [90, 170, 220],
+                    TileKind::Ford => [230, 200, 120],
+                    TileKind::Sand => [190, 175, 130],
+                    TileKind::Grass => [90, 120, 60],
+                    TileKind::Forest => [45, 75, 40],
+                    TileKind::Rock | TileKind::Stone => [110, 110, 120],
+                };
+                for (dx, dz) in (0..SCALE * SCALE).map(|i| (i % SCALE, i / SCALE)) {
+                    let column = number % COLUMNS * side + x * SCALE + dx;
+                    let row = number / COLUMNS * side + z * SCALE + dz;
+                    let start = (row * width + column) * 3;
+                    pixels[start..start + 3].copy_from_slice(&color);
+                }
+            }
+        }
+        let mut file = format!("P6 {width} {height} 255\n").into_bytes();
+        file.extend(pixels);
+        std::fs::write(std::env::temp_dir().join("simrust_maps.ppm"), file).unwrap();
     }
 
     /// На любой карте должно быть где строить и что добывать.

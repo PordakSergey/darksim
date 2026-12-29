@@ -2,8 +2,12 @@
 
 mod generator;
 mod relief;
+mod rivers;
 mod rocks;
 mod shore;
+mod waters;
+
+use std::sync::OnceLock;
 
 use glam::{Vec2, Vec3};
 
@@ -17,6 +21,7 @@ use super::{
 pub use generator::generate;
 pub use relief::{CHANGE_RADIUS, DETAIL, Relief};
 pub use shore::{SHORE_SIZE, shore_distance};
+pub use waters::{WaterInfo, Waters};
 
 /// Сколько клеток вдоль стороны карты.
 pub const MAP_SIZE: usize = 128;
@@ -41,20 +46,35 @@ pub enum TileKind {
     Rock,
     /// Каменный пол на месте выкопанной скалы.
     Stone,
+    /// Река: вода с течением.
+    River,
+    /// Брод: мелкое место реки, где её переходят.
+    Ford,
 }
 
 impl TileKind {
+    /// Глубокая вода: не пройти и не построить.
+    pub fn is_water(self) -> bool {
+        matches!(self, Self::Water | Self::River)
+    }
+
+    /// Всё, где есть вода, вместе с бродами.
+    pub fn is_wet(self) -> bool {
+        self.is_water() || self == Self::Ford
+    }
+
     /// Цвет RGB в линейном пространстве, 0..1.
     /// Палитра мрачная: тёмные, почти без насыщенности цвета.
     pub fn color(self) -> Vec3 {
         match self {
             // Воду рисует свой шейдер (`shaders/water.frag`), цвет задан там.
-            Self::Water => Vec3::ZERO,
+            Self::Water | Self::River => Vec3::ZERO,
             Self::Sand => Vec3::new(0.150, 0.130, 0.100),
             Self::Grass => Vec3::new(0.070, 0.088, 0.042),
             Self::Forest => Vec3::new(0.045, 0.055, 0.034),
             Self::Rock => Vec3::new(0.085, 0.085, 0.095),
             Self::Stone => Vec3::new(0.062, 0.060, 0.060),
+            Self::Ford => Vec3::new(0.105, 0.100, 0.088),
         }
     }
 }
@@ -71,15 +91,31 @@ pub struct Map {
     /// Клетки подряд, строка за строкой: номер клетки (x, z) равен z * MAP_SIZE + x.
     /// Один сплошной массив быстрее, чем массив массивов.
     tiles: Vec<Tile>,
+    /// Считается по клеткам при первом вопросе (см. `waters`).
+    #[serde(skip)]
+    waters: OnceLock<Waters>,
 }
 
 impl Map {
     /// Создаёт карту, спрашивая у функции каждую клетку.
+    #[cfg(test)]
     pub fn from_fn(tile: impl Fn(usize, usize) -> Tile) -> Self {
         let tiles = (0..MAP_SIZE * MAP_SIZE)
             .map(|index| tile(index % MAP_SIZE, index / MAP_SIZE))
             .collect();
-        Self { tiles }
+        Self::from_tiles(tiles)
+    }
+
+    fn from_tiles(tiles: Vec<Tile>) -> Self {
+        Self {
+            tiles,
+            waters: OnceLock::new(),
+        }
+    }
+
+    /// Где море, где озеро, а где река.
+    pub fn waters(&self) -> &Waters {
+        self.waters.get_or_init(|| Waters::new(self))
     }
 
     /// Все клетки вместе с координатами (x, z).
@@ -90,10 +126,9 @@ impl Map {
             .map(|(index, &tile)| (index % MAP_SIZE, index / MAP_SIZE, tile))
     }
 
-    /// То же, но только суша. Воду рисует одна общая плоскость.
+    /// То же, но только там, где можно стоять: суша и броды. Воду рисует одна общая плоскость.
     pub fn land(&self) -> impl Iterator<Item = (usize, usize, Tile)> {
-        self.tiles()
-            .filter(|(.., tile)| tile.kind != TileKind::Water)
+        self.tiles().filter(|(.., tile)| !tile.kind.is_water())
     }
 
     /// Клетка по координатам. `None` за краем карты.
@@ -110,7 +145,10 @@ impl Map {
 
     /// Меняет клетку. За краем карты ничего не делает.
     pub fn set(&mut self, (x, z): TilePos, tile: Tile) {
-        if self.get(x, z).is_some() {
+        if let Some(old) = self.get(x, z) {
+            if old.kind.is_wet() || tile.kind.is_wet() {
+                self.waters = OnceLock::new();
+            }
             self.tiles[z as usize * MAP_SIZE + x as usize] = tile;
         }
     }

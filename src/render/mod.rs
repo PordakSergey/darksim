@@ -76,7 +76,7 @@ use self::{
 use crate::{
     ui::Ui,
     world::{
-        Camera, MASK_SIZE, MeshKind, Scene, TilePos, grow_grass,
+        Camera, MASK_SIZE, MeshKind, Scene, TilePos, grow_grass, grow_water_plants,
         map::{MAP_SIZE, Map, Relief},
     },
 };
@@ -226,11 +226,12 @@ impl Renderer {
         let terrain = Terrain::upload(&mut self.ctx, self.command_pool, map, &relief)?;
         self.terrain = Some(terrain);
         self.water
-            .set_map(&mut self.ctx, self.command_pool, &relief)?;
+            .set_map(&mut self.ctx, self.command_pool, map, &relief)?;
         if let Some(mut old) = self.grass.take() {
             old.destroy(&mut self.ctx);
         }
-        let tufts = grow_grass(map, &relief);
+        let mut tufts = grow_grass(map, &relief);
+        tufts.extend(grow_water_plants(map, &relief));
         let density = self.quality.grass;
         let grass = Grass::upload(&mut self.ctx, self.command_pool, &tufts, density)?;
         self.grass = Some(grass);
