@@ -1,5 +1,5 @@
-//! Меню (Esc): сохранения, а на отдельной странице настройки. Пока оно открыто,
-//! игра на паузе.
+//! Меню: главное при запуске и меню паузы (Esc). Настройки и список сохранений
+//! на отдельных страницах. Пока меню открыто, игра на паузе.
 
 use super::{
     settings::{GrassAmount, Settings},
@@ -12,6 +12,9 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Item {
+    NewGame,
+    /// Открыть страницу с сохранениями.
+    Saves,
     Continue,
     Save,
     Load(Slot),
@@ -25,36 +28,51 @@ enum Item {
     Grass,
     Sensitivity,
     DebugPanel,
-    /// Вернуться из настроек.
+    /// Вернуться на первую страницу.
     Back,
+    /// Из игры в главное меню.
+    Leave,
     Quit,
 }
 
 /// Страница меню.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Page {
+    /// Главное меню.
+    Title,
     #[default]
-    Main,
+    Pause,
+    Saves,
     Settings,
 }
 
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Self::Main => "Пауза",
+            Self::Title => "simrust",
+            Self::Pause => "Пауза",
+            Self::Saves => "Загрузить",
             Self::Settings => "Настройки",
         }
     }
 
     fn items(self) -> &'static [Item] {
         match self {
-            Self::Main => &[
+            Self::Title => &[Item::NewGame, Item::Saves, Item::Settings, Item::Quit],
+            Self::Saves => &[
+                Item::Load(Slot::Auto),
+                Item::Load(Slot::Manual),
+                Item::Load(Slot::Previous),
+                Item::Back,
+            ],
+            Self::Pause => &[
                 Item::Continue,
                 Item::Save,
                 Item::Load(Slot::Manual),
                 Item::Load(Slot::Auto),
                 Item::Load(Slot::Previous),
                 Item::Settings,
+                Item::Leave,
                 Item::Quit,
             ],
             Self::Settings => &[
@@ -71,10 +89,13 @@ impl Page {
         }
     }
 
-    fn hints(self) -> [&'static str; 2] {
+    fn hints(self) -> &'static [&'static str] {
         match self {
-            Self::Main => ["Мышь или стрелки: выбрать", "Esc: вернуться в игру"],
-            Self::Settings => ["Мышь или стрелки: выбрать и изменить", "Esc: назад"],
+            // Здесь и так всё ясно.
+            Self::Title => &[],
+            Self::Pause => &["Мышь или стрелки: выбрать", "Esc: вернуться в игру"],
+            Self::Saves => &["Мышь или стрелки: выбрать", "Esc: назад"],
+            Self::Settings => &["Мышь или стрелки: выбрать и изменить", "Esc: назад"],
         }
     }
 }
@@ -84,6 +105,8 @@ const HEADER: usize = 2;
 /// Ширина столбца с названиями, в буквах.
 const LABEL_WIDTH: usize = 30;
 const VALUE_WIDTH: usize = 12;
+/// Ширина главного меню: пункты в нём стоят посередине.
+const TITLE_WIDTH: usize = 26;
 
 /// Что должно сделать приложение после действия в меню.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -94,12 +117,17 @@ pub enum Outcome {
     PageTurned,
     Save,
     Load(Slot),
+    NewGame,
+    /// Выйти в главное меню.
+    Leave,
     Close,
     Quit,
 }
 
 #[derive(Default)]
 pub struct Menu {
+    /// Первая страница, на неё возвращаются остальные.
+    root: Page,
     page: Page,
     /// Номер выбранного пункта на странице.
     selected: usize,
@@ -108,9 +136,20 @@ pub struct Menu {
 }
 
 impl Menu {
-    pub fn new(saves: &Saves) -> Self {
+    /// Меню паузы.
+    pub fn pause(saves: &Saves) -> Self {
+        Self::new(Page::Pause, saves)
+    }
+
+    /// Главное меню.
+    pub fn title(saves: &Saves) -> Self {
+        Self::new(Page::Title, saves)
+    }
+
+    fn new(root: Page, saves: &Saves) -> Self {
         Self {
-            page: Page::Main,
+            root,
+            page: root,
             selected: 0,
             saves: Slot::ALL.map(|slot| saves.moment(slot)),
         }
@@ -120,19 +159,26 @@ impl Menu {
         self.page.items()[self.selected]
     }
 
-    fn open(&mut self, page: Page) {
-        // Вернувшись из настроек, стоим на том же пункте, с которого ушли.
-        let entrance = page.items().iter().position(|&item| item == Item::Settings);
-        self.selected = entrance.unwrap_or(0);
+    fn open(&mut self, page: Page) -> Outcome {
         self.page = page;
+        self.selected = 0;
+        Outcome::PageTurned
     }
 
-    /// Esc: из настроек в главное меню, а оттуда в игру.
+    /// Esc: на первую страницу, а оттуда в игру. Из главного меню идти некуда.
     pub fn back(&mut self) -> Outcome {
         match self.page {
-            Page::Main => Outcome::Close,
-            Page::Settings => {
-                self.open(Page::Main);
+            Page::Title => Outcome::Nothing,
+            Page::Pause => Outcome::Close,
+            Page::Saves | Page::Settings => {
+                // Стоим на том же пункте, с которого ушли.
+                let entrance = match self.page {
+                    Page::Saves => Item::Saves,
+                    _ => Item::Settings,
+                };
+                self.page = self.root;
+                let place = self.page.items().iter().position(|&item| item == entrance);
+                self.selected = place.unwrap_or(0);
                 Outcome::PageTurned
             }
         }
@@ -164,10 +210,10 @@ impl Menu {
         match self.item() {
             Item::Continue => Outcome::Close,
             Item::Quit => Outcome::Quit,
-            Item::Settings => {
-                self.open(Page::Settings);
-                Outcome::PageTurned
-            }
+            Item::Settings => self.open(Page::Settings),
+            Item::Saves => self.open(Page::Saves),
+            Item::NewGame => Outcome::NewGame,
+            Item::Leave => Outcome::Leave,
             Item::Back => self.back(),
             Item::Save => Outcome::Save,
             Item::Load(slot) if self.moment(slot).is_some() => Outcome::Load(slot),
@@ -180,7 +226,10 @@ impl Menu {
     pub fn change(&self, settings: &mut Settings, step: i32) -> Outcome {
         let before = settings.clone();
         match self.item() {
-            Item::Continue
+            Item::NewGame
+            | Item::Saves
+            | Item::Leave
+            | Item::Continue
             | Item::Save
             | Item::Load(_)
             | Item::Settings
@@ -205,7 +254,15 @@ impl Menu {
     }
 
     pub fn panel(&self, settings: &Settings) -> Panel {
-        let line = |text: String, tone| Line { text, tone };
+        let is_title = self.page == Page::Title;
+        let line = |text: String, tone| Line {
+            text: if is_title {
+                format!("{text:^TITLE_WIDTH$}")
+            } else {
+                text
+            },
+            tone,
+        };
         let mut lines = vec![
             line(self.page.title().to_owned(), Tone::Title),
             line(String::new(), Tone::Normal),
@@ -218,14 +275,17 @@ impl Menu {
             };
             lines.push(line(self.item_text(item, settings), tone));
         }
-        lines.push(line(String::new(), Tone::Normal));
-        for hint in self.page.hints() {
+        if !self.page.hints().is_empty() {
+            lines.push(line(String::new(), Tone::Normal));
+        }
+        for &hint in self.page.hints() {
             lines.push(line(hint.to_owned(), Tone::Hint));
         }
         Panel {
             anchor: Anchor::Center,
             lines,
-            dims_screen: true,
+            // За главным меню виден остров, затемнять его жалко.
+            dims_screen: self.root != Page::Title,
         }
     }
 }
@@ -235,12 +295,19 @@ impl Menu {
         let on_off = |on: bool| if on { "вкл" } else { "выкл" }.to_owned();
         let (label, value) = match item {
             Item::Continue => return "Продолжить".to_owned(),
+            Item::NewGame => return "Новая игра".to_owned(),
+            Item::Saves => return "Загрузить".to_owned(),
+            Item::Leave => return "Выйти в главное меню".to_owned(),
+            Item::Quit if self.root == Page::Title => return "Выход".to_owned(),
             Item::Quit => return "Выйти из игры".to_owned(),
             Item::Settings => return "Настройки".to_owned(),
             Item::Back => return "Назад".to_owned(),
             Item::Save => return "Сохранить (F6)".to_owned(),
             Item::Load(slot) => {
                 let label = match slot {
+                    Slot::Manual if self.page == Page::Saves => "Сохранение",
+                    Slot::Auto if self.page == Page::Saves => "Автосохранение",
+                    Slot::Previous if self.page == Page::Saves => "Прежний мир",
                     Slot::Manual => "Загрузить сохранение (F9)",
                     Slot::Auto => "Загрузить автосохранение",
                     Slot::Previous => "Вернуть прежний мир",
@@ -288,7 +355,7 @@ mod tests {
     /// Меню, где выбран этот пункт, на какой бы странице он ни был.
     fn select(item: Item) -> Menu {
         let mut menu = Menu::default();
-        for page in [Page::Main, Page::Settings] {
+        for page in [Page::Pause, Page::Settings] {
             if let Some(index) = page.items().iter().position(|&other| other == item) {
                 menu.page = page;
                 assert!(menu.select_line(index + HEADER));
@@ -320,8 +387,38 @@ mod tests {
 
         let mut back = select(Item::Back);
         assert_eq!(back.activate(&mut settings), Outcome::PageTurned);
-        assert_eq!(back.page, Page::Main);
+        assert_eq!(back.page, Page::Pause);
         assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn title_menu_has_four_items_and_nowhere_to_escape() {
+        let mut settings = Settings::default();
+        let mut menu = Menu {
+            root: Page::Title,
+            page: Page::Title,
+            ..Menu::default()
+        };
+        let items = |menu: &Menu| {
+            let lines = menu.panel(&Settings::default()).lines;
+            let lines = lines.iter().map(|line| line.text.trim().to_owned());
+            lines.filter(|line| !line.is_empty()).collect::<Vec<_>>()
+        };
+        let expected = ["simrust", "Новая игра", "Загрузить", "Настройки", "Выход"];
+        assert_eq!(items(&menu), expected);
+        assert_eq!(menu.back(), Outcome::Nothing);
+        assert_eq!(menu.activate(&mut settings), Outcome::NewGame);
+
+        // Каждая страница возвращает в главное меню, а не в меню паузы.
+        for item in [Item::Saves, Item::Settings] {
+            let index = Page::Title.items().iter().position(|&i| i == item);
+            assert!(menu.select_line(index.unwrap() + HEADER));
+            assert_eq!(menu.activate(&mut settings), Outcome::PageTurned);
+            assert_ne!(items(&menu), expected);
+            assert_eq!(menu.back(), Outcome::PageTurned);
+            assert_eq!(items(&menu), expected);
+            assert_eq!(menu.item(), item);
+        }
     }
 
     #[test]
@@ -338,6 +435,7 @@ mod tests {
             Outcome::Close
         );
         assert_eq!(select(Item::Quit).activate(&mut settings), Outcome::Quit);
+        assert_eq!(select(Item::Leave).activate(&mut settings), Outcome::Leave);
         // Стрелка на «Выйти» не должна закрывать игру.
         let quit = select(Item::Quit);
         assert_eq!(quit.change(&mut settings, 1), Outcome::Nothing);

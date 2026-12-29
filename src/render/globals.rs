@@ -35,6 +35,8 @@ pub struct Globals {
     camera: [f32; 4],
     /// Первое число: сколько лежит снега, от 0 до 1.
     weather: [f32; 4],
+    /// Кольцо вокруг выбранного: середина и радиус, 0 если его нет.
+    selection: [f32; 4],
     /// Используется только первое число: шейдер ждёт данные кусками по 16 байт.
     light_count: [u32; 4],
     lights: [GpuLight; MAX_LIGHTS],
@@ -64,6 +66,9 @@ impl Globals {
             wind: [direction.x, direction.y, wind.strength(), wind.phase()],
             camera: camera.position().extend(wind.seconds()).to_array(),
             weather: [scene.snow.cover, 0.0, 0.0, 0.0],
+            selection: scene
+                .selection_ring()
+                .map_or([0.0; 4], |ring| ring.center.extend(ring.radius).to_array()),
             light_count: [nearest.len() as u32, 0, 0, 0],
             lights,
         }

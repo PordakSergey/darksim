@@ -11,6 +11,13 @@ pub const DEAD_TREE: &[u8] = include_bytes!("../../assets/models/dead_tree.glb")
 pub const GRASS_SHORT: &[u8] = include_bytes!("../../assets/models/grass_short.glb");
 pub const GRASS_TALL: &[u8] = include_bytes!("../../assets/models/grass_tall.glb");
 pub const CURSED_TREE: &[u8] = include_bytes!("../../assets/models/cursed_tree.glb");
+pub const SPRUCE_TALL: &[u8] = include_bytes!("../../assets/models/spruce_tall.glb");
+pub const SPRUCE_YOUNG: &[u8] = include_bytes!("../../assets/models/spruce_young.glb");
+pub const PINE: &[u8] = include_bytes!("../../assets/models/pine.glb");
+pub const OAK: &[u8] = include_bytes!("../../assets/models/oak.glb");
+pub const BIRCH: &[u8] = include_bytes!("../../assets/models/birch.glb");
+pub const DEAD_TREE_TALL: &[u8] = include_bytes!("../../assets/models/dead_tree_tall.glb");
+pub const BROKEN_TREE: &[u8] = include_bytes!("../../assets/models/broken_tree.glb");
 pub const WALL_POST: &[u8] = include_bytes!("../../assets/models/wall_post.glb");
 pub const WALL_ARM: &[u8] = include_bytes!("../../assets/models/wall_arm.glb");
 pub const DOOR: &[u8] = include_bytes!("../../assets/models/door.glb");
@@ -123,10 +130,17 @@ mod tests {
     use super::*;
     use crate::world::MeshKind;
 
-    const MODELS: [MeshKind; 11] = [
+    const MODELS: [MeshKind; 18] = [
         MeshKind::Spruce,
         MeshKind::DeadTree,
         MeshKind::CursedTree,
+        MeshKind::SpruceTall,
+        MeshKind::SpruceYoung,
+        MeshKind::Pine,
+        MeshKind::Oak,
+        MeshKind::Birch,
+        MeshKind::DeadTreeTall,
+        MeshKind::BrokenTree,
         MeshKind::WallPost,
         MeshKind::WallArm,
         MeshKind::Window,
@@ -136,7 +150,7 @@ mod tests {
         MeshKind::StoneTorch,
         MeshKind::Torch,
     ];
-    const TREES: usize = 3;
+    const TREES: usize = 10;
 
     #[test]
     fn trees_stand_on_the_ground_and_match_pick_boxes() {
@@ -147,7 +161,7 @@ mod tests {
             let high = positions().reduce(Vec3::max).unwrap();
             // Корни немного уходят в землю, высота разумная.
             assert!((-0.2..=0.0).contains(&low.y), "{kind:?}: {low}");
-            assert!(high.y > 1.0 && high.y < 2.5, "{kind:?}: {high}");
+            assert!(high.y > 0.9 && high.y < 2.9, "{kind:?}: {high}");
 
             let bounds = kind.pick_box();
             assert!(low.cmple(bounds.min).all(), "{kind:?}: {low}");

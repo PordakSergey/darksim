@@ -43,6 +43,14 @@ pub enum MeshKind {
     DeadTree,
     /// Проклятое дерево: светится магией.
     CursedTree,
+    SpruceTall,
+    SpruceYoung,
+    Pine,
+    Oak,
+    Birch,
+    DeadTreeTall,
+    /// Сломанное бурей.
+    BrokenTree,
     // Детали построек по клеткам (см. `structures/parts.rs`).
     WallPost,
     WallArm,
@@ -96,12 +104,19 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 53] = [
         Self::Cube,
         Self::Plane,
         Self::Spruce,
         Self::DeadTree,
         Self::CursedTree,
+        Self::SpruceTall,
+        Self::SpruceYoung,
+        Self::Pine,
+        Self::Oak,
+        Self::Birch,
+        Self::DeadTreeTall,
+        Self::BrokenTree,
         Self::WallPost,
         Self::WallArm,
         Self::Window,
@@ -148,9 +163,14 @@ impl MeshKind {
     /// Насколько гнётся на ветру. 0: стоит на месте.
     pub fn flexibility(self) -> f32 {
         match self {
-            Self::Spruce => 1.0,
+            Self::Spruce | Self::SpruceTall => 1.0,
+            Self::SpruceYoung | Self::Birch => 1.3,
+            Self::Pine => 0.7,
+            Self::Oak => 0.35,
             // Сухое и окаменевшее от магии дерево почти не гнётся.
-            Self::DeadTree => 0.45,
+            Self::DeadTree | Self::DeadTreeTall => 0.45,
+            // Верхушка упирается в землю.
+            Self::BrokenTree => 0.0,
             Self::CursedTree => 0.3,
             // Одинаково, иначе ягоды отрывались бы от листьев.
             Self::BerryBush | Self::Berries => 4.0,
@@ -170,6 +190,13 @@ impl MeshKind {
             Self::Spruce
                 | Self::DeadTree
                 | Self::CursedTree
+                | Self::SpruceTall
+                | Self::SpruceYoung
+                | Self::Pine
+                | Self::Oak
+                | Self::Birch
+                | Self::DeadTreeTall
+                | Self::BrokenTree
                 | Self::WallPost
                 | Self::WallArm
                 | Self::Window
@@ -196,6 +223,13 @@ impl MeshKind {
             Self::Spruce => (0.35, 0.0, 2.1),
             Self::DeadTree => (0.35, 0.0, 1.5),
             Self::CursedTree => (0.4, 0.0, 1.55),
+            Self::SpruceTall => (0.3, 0.0, 2.6),
+            Self::SpruceYoung => (0.32, 0.0, 1.1),
+            Self::Pine => (0.4, 0.0, 2.2),
+            Self::Oak => (0.5, 0.0, 1.65),
+            Self::Birch => (0.32, 0.0, 2.0),
+            Self::DeadTreeTall => (0.25, 0.0, 1.9),
+            Self::BrokenTree => (0.28, 0.0, 0.9),
             // Чуть больше самих моделей: мелкое иначе трудно поймать мышью.
             Self::BerryBush => (0.38, 0.0, 0.50),
             Self::LogPile => (0.38, 0.0, 0.38),
@@ -259,6 +293,7 @@ pub enum Selection {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
     None,
+    /// Выбранная комната. Остальное выбранное обводит кольцо (`selection.rs`).
     Selected,
     /// Здесь можно строить.
     Allowed,
@@ -430,14 +465,7 @@ impl Scene {
         let mut visible: BTreeMap<_, _> = self
             .objects
             .iter()
-            .map(|(&id, &object)| {
-                let mark = if self.selection == Some(Selection::Object(id)) {
-                    Mark::Selected
-                } else {
-                    Mark::None
-                };
-                (id, (object, mark))
-            })
+            .map(|(&id, &object)| (id, (object, Mark::None)))
             .collect();
         self.mark_trees(&mut visible);
         let mut visible: Vec<_> = visible.into_values().collect();
@@ -447,17 +475,12 @@ impl Scene {
             _ => None,
         };
         let bushes = self.bushes.objects(gathering);
-        visible.extend(bushes.map(|(tile, part, mark)| {
-            let selected = self.mark_if_selected(Selection::Bush(tile));
-            let is_selected = selected == Mark::Selected;
-            (part, if is_selected { selected } else { mark })
-        }));
+        visible.extend(bushes);
         visible.extend(self.stock_objects());
         visible.extend(self.field_marks());
         visible.extend(self.field_objects().map(|part| (part, Mark::None)));
         let piles = self.pile_objects();
-        visible
-            .extend(piles.map(|(tile, pile)| (pile, self.mark_if_selected(Selection::Pile(tile)))));
+        visible.extend(piles.map(|(_, pile)| (pile, Mark::None)));
         visible.extend(self.structure_objects());
         visible.extend(self.blueprint_objects());
         visible.extend(self.settler_objects());
@@ -476,9 +499,7 @@ impl Scene {
             // Пока область тянут, показываем, что получится.
             let is_marked = self.work.is_marked(tile) != planned.contains(&tile);
             if let Some((object, mark)) = visible.get_mut(id).filter(|_| is_marked) {
-                if *mark == Mark::None {
-                    *mark = Mark::Work;
-                }
+                *mark = Mark::Work;
                 object.transform *= self.tree_shake(tile);
             }
         }
@@ -659,14 +680,6 @@ impl Scene {
         }
     }
 
-    fn mark_if_selected(&self, selection: Selection) -> Mark {
-        if self.selection == Some(selection) {
-            Mark::Selected
-        } else {
-            Mark::None
-        }
-    }
-
     /// Ближайший к камере объект, в который попал луч.
     /// Объекты, скрытые за скалой, не считаются.
     pub(super) fn pick_object(&self, ray: Ray) -> Option<ObjectId> {
@@ -815,12 +828,7 @@ mod tests {
 
         // Выбранное выделено, а когда его унесли, выбор снят.
         scene.selection = scene.pick(look(pile));
-        let is_marked = |scene: &Scene| {
-            let mut visible = scene.visible().into_iter();
-            visible
-                .any(|(object, mark)| object.mesh == MeshKind::StonePile && mark == Mark::Selected)
-        };
-        assert!(is_marked(&scene));
+        assert!(scene.selection_ring().is_some());
         scene.piles.take(pile, Item::Stone, 3);
         scene.update_settlers(0.01);
         assert_eq!(scene.selection, None);

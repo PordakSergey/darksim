@@ -11,6 +11,7 @@ mod roster;
 mod settings;
 mod settler_info;
 mod thing_info;
+mod title;
 mod toolbar;
 
 use std::{sync::Arc, time::Instant};
@@ -33,6 +34,7 @@ use self::{
     menu::{Menu, Outcome},
     settings::Settings,
     thing_info::{date_text, degrees, material_name, moment_text},
+    title::Title,
     toolbar::{Category, Press, Toolbar, View, capitalized},
 };
 use crate::{
@@ -80,6 +82,8 @@ pub struct App {
     settings: Settings,
     /// `Some`, пока открыто меню. Игра в это время на паузе.
     menu: Option<Menu>,
+    /// `Some`, пока открыто главное меню. Тогда открыто и `menu`.
+    title: Option<Title>,
     frame_times: FrameTimes,
     /// `Some`, пока зажата правая кнопка: насколько мышь ушла от места нажатия.
     right_button: Option<Vec2>,
@@ -105,18 +109,17 @@ impl App {
         let (config, mut problems) = Config::load();
         let config = Arc::new(config);
         let mut saves = Saves::new();
-        let world = continue_game(&mut saves, &config, &mut problems);
-        let is_continued = world.is_some();
+        let world = last_world(&mut saves, &config, &mut problems);
+        let is_played = world.is_some();
         let World {
             seed,
             scene,
             camera,
         } = world.unwrap_or_else(|| new_world(FIRST_SEED, config));
-        if is_continued {
-            problems.push(format!("Продолжаем: {}", moment_text(Moment::of(&scene))));
-        }
         let settings = Settings::load();
         let audio = Audio::new(volume(&settings));
+        let menu = Some(Menu::title(&saves));
+        let title = Some(Title::new(&scene, &camera, is_played));
         let mut app = Self {
             running: None,
             seed,
@@ -126,7 +129,8 @@ impl App {
             toolbar: Toolbar::default(),
             build_tool: None,
             settings,
-            menu: None,
+            menu,
+            title,
             frame_times: FrameTimes::default(),
             right_button: None,
             rotating: false,
@@ -181,6 +185,11 @@ impl App {
         if self.menu.is_none() {
             self.update_world(mouse, scroll, dt);
         }
+        if let Some(title) = &mut self.title {
+            title.advance(dt);
+            // Люди за меню замерли, а море, трава и огонь живут.
+            self.scene.wind.advance(dt);
+        }
         self.update_roof_view();
         let promotions = self.scene.take_promotions();
         if !promotions.is_empty() {
@@ -191,9 +200,11 @@ impl App {
             self.show_notice(promotions.iter().map(text).collect());
         }
         let sounds = self.scene.take_sounds();
-        let is_paused = self.menu.is_some();
+        // В главном меню море и ветер слышны в полную силу.
+        let is_paused = self.menu.is_some() && self.title.is_none();
+        let camera = self.title.as_ref().map_or(&self.camera, |t| &t.camera);
         self.audio
-            .update(&self.scene, sounds, &self.camera, is_paused, dt);
+            .update(&self.scene, sounds, camera, is_paused, dt);
         if self.since_autosave > AUTOSAVE_PERIOD {
             self.save(Slot::Auto);
         }
@@ -203,18 +214,15 @@ impl App {
         self.update_plan();
 
         let mut panels = Vec::new();
-        let mut widgets = self.button_widgets();
+        let mut widgets = Vec::new();
+        if self.title.is_none() {
+            widgets = self.button_widgets();
+            panels = self.game_panels();
+        }
         widgets.extend(self.notice_widgets());
         if self.settings.debug_panel {
             panels.push(Panel::plain(&self.debug_text()));
         }
-        let mut stock = Panel::plain(&format!("{}\n{}", self.date_text(), self.stock_text()));
-        stock.anchor = Anchor::TopRight;
-        panels.push(stock);
-        if let Some(settler) = self.scene.selected_settler() {
-            panels.push(settler_info::panel(settler, &self.scene.config));
-        }
-        panels.extend(thing_info::panel(&self.scene));
         if let Some(menu) = &self.menu {
             panels.push(menu.panel(&self.settings));
         }
@@ -231,13 +239,24 @@ impl App {
             } else if is_cover_changed {
                 running.renderer.set_cover(&self.scene)?;
             }
-            running
-                .renderer
-                .draw_frame(&self.scene, &self.camera, &ui)?;
+            let camera = self.title.as_ref().map_or(&self.camera, |t| &t.camera);
+            running.renderer.draw_frame(&self.scene, camera, &ui)?;
             let busy = now.elapsed().saturating_sub(running.renderer.waiting());
             self.frame_times.add_busy(busy);
         }
         Ok(())
+    }
+
+    /// Панели игры: дата, запасы и то, что выбрано.
+    fn game_panels(&self) -> Vec<Panel> {
+        let mut stock = Panel::plain(&format!("{}\n{}", self.date_text(), self.stock_text()));
+        stock.anchor = Anchor::TopRight;
+        let mut panels = vec![stock];
+        if let Some(settler) = self.scene.selected_settler() {
+            panels.push(settler_info::panel(settler, &self.scene.config));
+        }
+        panels.extend(thing_info::panel(&self.scene));
+        panels
     }
 
     /// Всё, что движется в мире. На паузе не вызывается.
@@ -300,8 +319,39 @@ impl App {
         Ok(())
     }
 
+    /// «Новая игра» в главном меню.
+    fn new_game(&mut self) -> Result<()> {
+        if self.title.as_ref().is_some_and(|title| title.is_played) {
+            return self.next_map();
+        }
+        // За меню и так виден новый остров, в который ещё не играли.
+        self.title = None;
+        self.menu = None;
+        Ok(())
+    }
+
+    /// Сохраняется и выходит в главное меню.
+    fn leave_to_title(&mut self) {
+        self.menu = None;
+        // Меню покажет дату сохранения, поэтому ждём, пока файл запишется.
+        if !self.save(Slot::Auto) {
+            return;
+        }
+        let result = self.saves.finish();
+        if !self.report_save(result) {
+            return;
+        }
+        self.notice = None;
+        self.toolbar.open = None;
+        self.select_tool(None);
+        self.title = Some(Title::new(&self.scene, &self.camera, true));
+        self.menu = Some(Menu::title(&self.saves));
+    }
+
     /// Переходит в другой мир.
     fn enter(&mut self, world: World) -> Result<()> {
+        self.title = None;
+        self.menu = None;
         self.seed = world.seed;
         self.scene = world.scene;
         self.camera = world.camera;
@@ -353,7 +403,15 @@ impl App {
             }
         };
         // Чтобы случайная загрузка ничего не стоила, нынешний мир тоже оставляем.
-        self.save(Slot::Previous);
+        // В главном меню за спиной автосохранение: его откладываем, только если
+        // загружают не его само, и не откладываем остров, где ещё не играли.
+        let is_kept = match &self.title {
+            Some(title) => title.is_played && slot != Slot::Auto,
+            None => true,
+        };
+        if is_kept {
+            self.save(Slot::Previous);
+        }
         self.enter(world)?;
         self.show_notice(vec![format!(
             "Загружено: {}",
@@ -543,7 +601,7 @@ impl App {
         let tool = self.build_tool.as_ref().map(|tool| tool.tool);
         let is_roofing = tool == Some(Tool::Build(Structure::Roof));
         let mut peeked = Vec::new();
-        if !is_roofing {
+        if !is_roofing && self.title.is_none() {
             peeked.extend(self.scene.selected_settler().map(Settler::tile));
             peeked.extend(self.scene.selected_tile());
             if !self.is_cursor_on_ui()
@@ -681,7 +739,7 @@ impl App {
             }
             KeyCode::Escape if self.toolbar.open.is_some() => self.toolbar.open = None,
             KeyCode::Escape => {
-                self.menu = Some(Menu::new(&self.saves));
+                self.menu = Some(Menu::pause(&self.saves));
                 self.input.release_all();
                 self.right_button = None;
                 self.set_rotating(false);
@@ -791,8 +849,17 @@ impl App {
                 self.menu = None;
                 self.save_by_hand();
             }
+            Outcome::NewGame => {
+                if let Err(error) = self.new_game() {
+                    self.fail(event_loop, error);
+                }
+            }
+            Outcome::Leave => self.leave_to_title(),
             Outcome::Load(slot) => {
-                self.menu = None;
+                // Из главного меню уходим, только если загрузилось.
+                if self.title.is_none() {
+                    self.menu = None;
+                }
                 if let Err(error) = self.load(slot) {
                     self.fail(event_loop, error);
                 }
@@ -828,8 +895,8 @@ impl App {
     }
 }
 
-/// Продолжает с автосохранения. `None`, если его нет или оно не читается.
-fn continue_game(
+/// Мир из автосохранения: он виден за главным меню. `None`, если его нет или оно не читается.
+fn last_world(
     saves: &mut Saves,
     config: &Arc<Config>,
     problems: &mut Vec<String>,
@@ -838,7 +905,7 @@ fn continue_game(
         Ok(world) => world,
         Err(error) => {
             log::error!("Автосохранение не прочитано: {error:#}");
-            problems.push("Автосохранение испорчено, начат новый мир".to_owned());
+            problems.push("Автосохранение испорчено, открыть его не удалось".to_owned());
             match saves.set_aside(Slot::Auto) {
                 Ok(path) => log::warn!("Оно отложено в {}", path.display()),
                 Err(error) => log::error!("Отложить его не удалось: {error:#}"),
@@ -1029,7 +1096,10 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.save(Slot::Auto);
+        // Мир за главным меню уже сохранён, или в него ещё не играли.
+        if self.title.is_none() {
+            self.save(Slot::Auto);
+        }
         if let Err(error) = self.saves.finish() {
             log::error!("Не сохранилось: {error:#}");
         }

@@ -18,6 +18,7 @@ mod picking;
 mod random;
 mod scene;
 mod seasons;
+mod selection;
 mod settlers;
 mod sky;
 mod sounds;

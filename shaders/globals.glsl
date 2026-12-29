@@ -17,6 +17,7 @@ layout(set = 0, binding = 0) uniform Globals {
     vec4 wind;          // см. wind.glsl
     vec4 camera;        // xyz: где камера, w: время волн, с
     vec4 weather;       // x: сколько лежит снега, 0..1
+    vec4 selection;     // кольцо вокруг выбранного, см. ring.glsl
     uvec4 light_count;  // используется только x
     Light lights[MAX_LIGHTS];
 } globals;

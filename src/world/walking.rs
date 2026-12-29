@@ -184,13 +184,6 @@ impl Scene {
         for (index, settler) in self.settlers.iter().enumerate() {
             let selected = self.selection == Some(Selection::Settler(SettlerId(index)));
             objects.extend(settler.objects().into_iter().map(|part| (part, Mark::None)));
-            if selected {
-                // Подсвечиваем место под ногами: закрашенную фигуру не разглядеть.
-                let mut place = self.tile_highlight(settler.tile());
-                let height = place.transform.w_axis.y;
-                place.transform.w_axis = settler.place().with_y(height).extend(1.0);
-                objects.push((place, Mark::Selected));
-            }
             if let Some(goal) = settler.path().last().filter(|_| selected) {
                 objects.push((self.tile_highlight(goal), Mark::Allowed));
             }

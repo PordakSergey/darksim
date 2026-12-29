@@ -29,6 +29,22 @@ COLORS = {
     "needles_dark": (0.016, 0.040, 0.032),
     "needles": (0.026, 0.060, 0.043),
     "needles_top": (0.042, 0.082, 0.056),
+    # Сосна: рыжеватая кора, хвоя светлее и суше еловой.
+    "bark_pine": (0.098, 0.056, 0.036),
+    "pine_dark": (0.026, 0.046, 0.028),
+    "pine": (0.044, 0.070, 0.038),
+    # Дуб
+    "bark_oak": (0.062, 0.052, 0.043),
+    "oak_dark": (0.026, 0.036, 0.018),
+    "oak": (0.044, 0.056, 0.026),
+    "oak_top": (0.066, 0.078, 0.034),
+    # Берёза: грязно-белый ствол и жухлая листва.
+    "bark_birch": (0.300, 0.290, 0.265),
+    "bark_birch_dark": (0.045, 0.040, 0.038),
+    "birch_dark": (0.044, 0.048, 0.024),
+    "birch": (0.070, 0.072, 0.034),
+    "birch_top": (0.100, 0.096, 0.046),
+    "wood_raw": (0.180, 0.125, 0.078),
     "crystal": (0.25, 0.08, 0.85),
     "wisp": (0.12, 0.75, 0.85),
     # Трава. Это не цвет, а яркость: сам цвет травинка берёт у земли под собой.
@@ -234,7 +250,9 @@ def preview(objects, folder, name):
     bpy.context.object.data.materials.append(ground)
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
     scene.collection.objects.link(camera)
-    camera.location = (0, -7.0, 4.2)
+    # Чем больше моделей, тем дальше отходим.
+    away = max(1.0, len(objects) / 4)
+    camera.location = (0, -7.0 * away, 4.2 * away)
     camera.rotation_euler = (Vector((0, 0, 0.85)) - camera.location).to_track_quat("-Z", "Y").to_euler()
     camera.data.lens = 38
     scene.camera = camera

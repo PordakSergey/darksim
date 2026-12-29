@@ -6,6 +6,8 @@
 //!
 //! Координаты: X вправо, Y вверх, при yaw = 0 камера смотрит в сторону -Z.
 
+use std::f32::consts::TAU;
+
 use glam::{
     Mat4, Vec2, Vec3,
     camera::rh::{proj::directx::perspective, view::look_to_mat4},
@@ -53,6 +55,22 @@ impl Camera {
             tilt: 55.0_f32.to_radians(),
             distance: 60.0,
         }
+    }
+
+    /// Вид на остров издалека и более полого, чем в игре: для главного меню.
+    pub fn overview(target: Vec3) -> Self {
+        let mut camera = Self {
+            tilt: 32.0_f32.to_radians(),
+            distance: 34.0,
+            ..Self::new()
+        };
+        camera.look_at(target);
+        camera
+    }
+
+    /// Поворачивает камеру вокруг `target` на угол в радианах.
+    pub fn turn(&mut self, angle: f32) {
+        self.yaw = (self.yaw + angle) % TAU;
     }
 
     /// Точка на земле, на которую смотрит камера.

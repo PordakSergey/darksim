@@ -11,9 +11,30 @@ stack_limit = 12
 seconds = 7.0
 logs = 4
 
+[spruce_young]
+seconds = 3.0
+logs = 1
+
+[pine]
+seconds = 8.0
+logs = 5
+
+[oak]
+seconds = 14.0
+logs = 7
+
+[birch]
+seconds = 5.5
+logs = 3
+
 [dead_tree]
 seconds = 4.5
 logs = 2
+
+# Сломанное бурей: половина уже сгнила.
+[broken_tree]
+seconds = 3.0
+logs = 1
 
 # Проклятое дерево окаменело от магии, поэтому рубить его дольше.
 [cursed_tree]

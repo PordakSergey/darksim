@@ -11,6 +11,7 @@ layout(set = 0, binding = 3) uniform sampler2D cover_map;
 
 #include "noise.glsl"
 #include "snow.glsl"
+#include "ring.glsl"
 
 layout(location = 0) in vec3 in_normal;
 layout(location = 1) in vec3 in_color;
@@ -133,6 +134,18 @@ void main() {
         overlay = vec4(0.62, 0.26, 0.08, 0.36); // как у помеченных деревьев
     }
     color = mix(color, overlay.rgb * clamp(light, vec3(0.45), vec3(1.0)), overlay.a);
+
+    // Кольцо ложится на землю, траву и пол, но не на сами предметы: у тех
+    // закрашивались бы бока.
+    float above = in_position.y - globals.selection.y;
+    bool is_ground = in_surface > 0.5 && in_surface < 2.5 && abs(above) < 0.7;
+    bool is_floor = !is_ghost && !is_roof && normal.y > 0.7 && above > -0.05 && above < 0.14;
+    if (is_ground || is_floor) {
+        vec2 ring = selection_ring(in_position, in_distance);
+        color = mix(color, vec3(0.0), ring.y);
+        // Ночью не гаснет, но и не светится.
+        color = mix(color, clamp(light, vec3(0.55), vec3(0.95)), ring.x);
+    }
 
     float fog = smoothstep(FOG_START, FOG_END, in_distance);
     out_color = vec4(mix(color, globals.fog_color.rgb, fog), glow * (1.0 - fog));

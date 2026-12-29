@@ -158,7 +158,7 @@ impl Bushes {
     }
 
     /// Кусты и чем их выделить. `planned`: область, которую сейчас протягивают.
-    pub fn objects(&self, planned: Option<Area>) -> impl Iterator<Item = (TilePos, Object, Mark)> {
+    pub fn objects(&self, planned: Option<Area>) -> impl Iterator<Item = (Object, Mark)> {
         let planned = planned.map(|area| self.affected_by(area));
         self.bushes.iter().flat_map(move |(tile, bush)| {
             let mark = match &planned {
@@ -172,7 +172,7 @@ impl Bushes {
                 .then(|| bush.part(MeshKind::Berries, Vec3::ONE));
             let leaves = bush.part(MeshKind::BerryBush, Vec3::splat(bush.shade));
             let parts = std::iter::once(leaves).chain(berries);
-            parts.map(move |part| (*tile, part, mark))
+            parts.map(move |part| (part, mark))
         })
     }
 }

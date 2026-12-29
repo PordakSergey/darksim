@@ -70,7 +70,12 @@ pub fn describe(scene: &Scene) -> Option<(&'static str, Vec<String>)> {
             let tile = scene.tree_of(id)?;
             let mesh = scene.objects.get(&id)?.mesh;
             let name = match mesh {
-                MeshKind::DeadTree => "мёртвое дерево",
+                MeshKind::DeadTree | MeshKind::DeadTreeTall => "мёртвое дерево",
+                MeshKind::BrokenTree => "сломанное дерево",
+                MeshKind::SpruceYoung => "молодая ель",
+                MeshKind::Pine => "сосна",
+                MeshKind::Oak => "дуб",
+                MeshKind::Birch => "берёза",
                 MeshKind::CursedTree => "проклятое дерево",
                 _ => "ель",
             };
