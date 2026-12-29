@@ -127,6 +127,18 @@ impl Toolbar {
         tops.fold(screen.y, f32::min)
     }
 
+    /// Правый край нижнего ряда: рядом с ним стоят кнопки скорости.
+    pub fn right(&self, cell: Vec2, screen: Vec2) -> f32 {
+        let places = self.places(cell, screen);
+        let bottom = places
+            .iter()
+            .map(|(_, rect)| rect.min.y)
+            .fold(0.0, f32::max);
+        let row = places.iter().filter(|(_, rect)| rect.min.y == bottom);
+        row.map(|(_, rect)| rect.min.x + rect.size.x)
+            .fold(0.0, f32::max)
+    }
+
     /// Инструмент по цифре. Пока ничего не открыто, цифры относятся
     /// к строительству: им пользуются чаще всего.
     pub fn tool_for_key(&self, key: KeyCode) -> Option<Tool> {
@@ -367,6 +379,9 @@ mod tests {
                 }
             }
         }
+        // Открытая категория не сдвигает кнопки скорости.
+        let edge = opened(Category::Build).right(CELL, SCREEN);
+        assert_eq!(edge, Toolbar::default().right(CELL, SCREEN));
         let middle = SCREEN / 2.0;
         assert!(!opened(Category::Build).covers(middle, CELL, SCREEN));
     }

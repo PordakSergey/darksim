@@ -12,6 +12,7 @@ mod menu;
 mod roster;
 mod settings;
 mod settler_info;
+mod speed;
 mod thing_info;
 mod title;
 mod toolbar;
@@ -35,6 +36,7 @@ use self::{
     input::Input,
     menu::{Menu, Outcome},
     settings::Settings,
+    speed::Speed,
     thing_info::{date_text, degrees, material_name, moment_text},
     title::Title,
     toolbar::{Category, Press, Toolbar, View, capitalized},
@@ -100,6 +102,8 @@ pub struct App {
     saves: Saves,
     /// Сколько секунд прошло с последнего автосохранения.
     since_autosave: f32,
+    /// Скорость времени. В сохранение не попадает: новый мир идёт как обычно.
+    speed: Speed,
     /// Показывать ли крыши (клавиша R).
     are_roofs_shown: bool,
     /// Методы winit не возвращают ошибок, поэтому запоминаем её здесь.
@@ -141,6 +145,7 @@ impl App {
             audio,
             saves,
             since_autosave: 0.0,
+            speed: Speed::default(),
             are_roofs_shown: true,
             result: Ok(()),
         };
@@ -265,7 +270,7 @@ impl App {
         panels
     }
 
-    /// Всё, что движется в мире. На паузе не вызывается.
+    /// Камера и всё, что движется в мире. Пока открыто меню, не вызывается.
     fn update_world(&mut self, mouse: Vec2, scroll: f32, dt: f32) {
         self.camera.rotate(mouse);
         self.camera.zoom(scroll);
@@ -275,15 +280,19 @@ impl App {
         );
         self.camera.pan(direction, dt);
 
+        // Ветер, море и огонь живут и на паузе, как за главным меню.
+        self.scene.wind.advance(dt);
+        self.since_autosave += dt;
+        if self.speed.is_paused() {
+            return;
+        }
         let time_speed = if self.input.is_pressed(KeyCode::KeyT) {
             self.scene.config.time.fast_speed
         } else {
-            1.0
+            self.speed.factor()
         };
         let day_seconds = self.scene.config.time.day_seconds;
         self.scene.time.advance(dt * time_speed, day_seconds);
-        self.scene.wind.advance(dt);
-        self.since_autosave += dt;
         let state = |scene: &Scene| {
             let activity = scene.selected_settler().map(Settler::activity);
             (scene.selection, activity)
@@ -331,6 +340,7 @@ impl App {
             return self.next_map();
         }
         // За меню и так виден новый остров, в который ещё не играли.
+        self.speed = Speed::default();
         self.title = None;
         self.menu = None;
         Ok(())
@@ -363,6 +373,7 @@ impl App {
         self.scene = world.scene;
         self.camera = world.camera;
         self.since_autosave = 0.0;
+        self.speed = Speed::default();
         self.select_tool(None);
         if let Some(running) = &mut self.running {
             running.renderer.set_map(&self.scene.map)?;
@@ -471,10 +482,24 @@ impl App {
             screen,
         });
         widgets.extend(roster::widgets(&self.scene, cursor, cell, screen));
+        if let Some(layout) = self.speed_layout() {
+            widgets.extend(layout.widgets(self.speed, cursor));
+        }
         if let Some(table) = self.duty_table() {
             widgets.extend(table.widgets(&self.scene, cursor));
         }
         widgets
+    }
+
+    /// Где стоят кнопки скорости.
+    fn speed_layout(&self) -> Option<speed::Layout> {
+        let (cell, screen) = self.ui_metrics()?;
+        Some(speed::Layout {
+            cell,
+            screen,
+            toolbar_right: self.toolbar.right(cell, screen),
+            toolbar_top: self.toolbar.top(cell, screen),
+        })
     }
 
     /// Где стоит таблица приоритетов. `None`, если она закрыта.
@@ -582,6 +607,7 @@ impl App {
         };
         self.toolbar.covers(cursor, cell, screen)
             || roster::press_at(&self.scene, cursor, cell, screen).is_some()
+            || self.speed_layout().is_some_and(|it| it.covers(cursor))
             || self
                 .duty_table()
                 .is_some_and(|table| table.covers(&self.scene, cursor))
@@ -592,6 +618,10 @@ impl App {
             return;
         };
         if self.press_table(1) {
+            return;
+        }
+        if let Some(speed) = self.speed_layout().and_then(|it| it.press_at(cursor)) {
+            self.speed.set(speed);
             return;
         }
         if let Some(id) = roster::press_at(&self.scene, cursor, cell, screen) {
@@ -831,7 +861,9 @@ impl App {
                 }
             }
             _ => {
-                if let Some(category) = Category::from_key(key) {
+                if self.speed.press_key(key) {
+                    self.audio.play(Effect::Click);
+                } else if let Some(category) = Category::from_key(key) {
                     self.toggle_category(category);
                 } else if let Some(tool) = self.toolbar.tool_for_key(key) {
                     self.select_tool(Some(tool));
