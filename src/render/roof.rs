@@ -377,6 +377,7 @@ fn add_facet(mesh: &mut MeshData, points: [Vec3; 3], color: Vec3) {
         position: point.to_array(),
         normal: normal.to_array(),
         color: color.extend(0.0).to_array(),
+        leaf: [0.0; 3],
     }));
     mesh.indices.extend([first, first + 1, first + 2]);
 }

@@ -9,16 +9,16 @@ import math
 import sys
 from pathlib import Path
 
-import bmesh
 from mathutils import Matrix, Vector
 
 # Blender не ищет модули рядом со скриптом, подсказываем ему папку.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
-from common import Builder, run  # noqa: E402
+from common import run  # noqa: E402
+from foliage import FoliageBuilder  # noqa: E402
 
 
-class TreeBuilder(Builder):
+class TreeBuilder(FoliageBuilder):
     def branch(self, start, direction, length, radius, depth, material, tips):
         """Ветка, которая делится на ветки поменьше."""
         steps = 3 if depth else 2
@@ -52,41 +52,6 @@ class TreeBuilder(Builder):
         direction = direction.normalized()
         self.tube([base, base + direction * length * 0.65, base + direction * length],
                   [radius * 0.8, radius], 5, material)
-
-    def skirt(self, center, radius, height, points, material, tilt):
-        """Ярус еловых лап: рваная звезда, провисшая к краям."""
-        top = self.bm.verts.new(center + Vector((0, 0, height)))
-        under = self.bm.verts.new(center + Vector((0, 0, height * 0.35)))
-        rim = []
-        turn = self.rng.uniform(0, math.tau)
-        for k in range(points * 2):
-            angle = turn + math.tau * k / (points * 2)
-            is_tip = k % 2 == 0
-            r = radius * (self.rng.uniform(0.78, 1.12) if is_tip else self.rng.uniform(0.42, 0.56))
-            z = -height * self.rng.uniform(0.15, 0.40) if is_tip else height * 0.12
-            offset = Vector((math.cos(angle) * r, math.sin(angle) * r, z))
-            offset.rotate(tilt)
-            rim.append(self.bm.verts.new(center + offset))
-        for k in range(len(rim)):
-            n = (k + 1) % len(rim)
-            self.face((rim[k], rim[n], top), material)
-            self.face((rim[n], rim[k], under), material)
-
-
-    def clump(self, center, radius, flatness, names):
-        """Гранёный ком листвы: снизу тёмный, сверху светлый."""
-        dark, middle, top = names
-        squash = Matrix.Diagonal((1, 1, flatness, 1))
-        turn = Matrix.Rotation(self.rng.uniform(0, math.tau), 4, "Z")
-        made = bmesh.ops.create_icosphere(
-            self.bm, subdivisions=1, radius=radius,
-            matrix=Matrix.Translation(center) @ squash @ turn)
-        for vert in made["verts"]:
-            vert.co += self.jitter(radius * 0.24)
-        for face in {face for vert in made["verts"] for face in vert.link_faces}:
-            face.normal_update()
-            up = face.normal.z
-            face.material_index = self.material(top if up > 0.6 else middle if up > -0.1 else dark)
 
 
 def spruce():
@@ -198,6 +163,7 @@ def oak():
            [0.19, 0.145, 0.130, 0.125, 0.09], 7, "bark_oak")
     b.roots(6, 0.15, 0.22, "bark_oak")
     leaves = ("oak_dark", "oak", "oak_top")
+    crown = Vector((0, 0, 1.15))
     for k in range(5):
         angle = math.tau * k / 5 + b.rng.uniform(-0.3, 0.3)
         out = Vector((math.cos(angle), math.sin(angle), 0))
@@ -208,11 +174,11 @@ def oak():
         side = Vector((-out.y, out.x, 0))
         for shift in (-0.17, 0.17):
             b.clump(end + side * shift + Vector((0, 0, b.rng.uniform(0.0, 0.14))),
-                    b.rng.uniform(0.19, 0.24), 0.75, leaves)
+                    b.rng.uniform(0.19, 0.24), 0.75, leaves, crown=crown)
     for spot, radius in (((0.02, 0.02, 1.62), 0.25), ((-0.26, 0.10, 1.48), 0.23),
                          ((0.24, -0.14, 1.46), 0.24), ((0.18, 0.26, 1.44), 0.22),
                          ((-0.12, -0.24, 1.44), 0.23), ((0.0, 0.0, 1.38), 0.26)):
-        b.clump(Vector(spot), radius, 0.75, leaves)
+        b.clump(Vector(spot), radius, 0.75, leaves, crown=crown)
     # Одна ветка давно засохла.
     b.tube([trunk[2], trunk[2] + Vector((0.28, -0.20, 0.10)), trunk[2] + Vector((0.46, -0.30, 0.02)),
             trunk[2] + Vector((0.60, -0.34, 0.12))], [0.045, 0.030, 0.018], 4, "bark_dead")

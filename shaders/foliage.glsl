@@ -1,0 +1,74 @@
+// Листья и хвоя. Модель даёт плоскую карточку, а здесь по формуле решается, где
+// на ней лист, а где просвет. Картинок нет. Подключают и сцена, и карта теней:
+// иначе тень листвы была бы прямоугольной. Нужен noise.glsl.
+
+// Что вырезать. Совпадает с NEEDLES и LEAVES в src/render/model.rs.
+const float NEEDLES = 1.0;
+const float LEAVES = 2.0;
+
+mat2 turned(float angle) {
+    float c = cos(angle), s = sin(angle);
+    return mat2(c, s, -s, c);
+}
+
+// Пучок листьев. Листья лежат в три слоя, в каждом своя повёрнутая сетка.
+// `pixel`: размер пикселя на карточке.
+float leaf_bunch(vec2 place, float card, float pixel) {
+    const float COUNT = 4.3; // листьев поперёк карточки
+    // Когда лист меньше пикселя, просветы только рябили бы: закрываем их.
+    float blur = smoothstep(0.16, 0.50, pixel * COUNT);
+    for (int layer = 0; layer < 3; layer++) {
+        mat2 turn = turned(float(layer) * 1.13 + card);
+        vec2 grid = turn * (place - 0.5) * COUNT + vec2(0.37, 0.61) * float(layer) + card * 3.7;
+        vec2 cell = floor(grid);
+        vec2 local = grid - cell - 0.5;
+        // Лист остаётся или пропадает целиком, поэтому край карточки рваный.
+        vec2 middle = place - transpose(turn) * local / COUNT;
+        float chance = hash(cell + float(layer) * 17.0);
+        if (length(middle - 0.5) > 0.31 + 0.12 * chance) {
+            continue;
+        }
+        vec2 leaf = turned(chance * 40.0) * local;
+        float along = leaf.x / 0.49;
+        float width = 0.33 * (1.0 - along * along);
+        if (abs(leaf.y) < width + blur * 0.25) {
+            // Прожилка темнее, нижние слои в тени верхних.
+            float vein = mix(smoothstep(0.0, 0.07, abs(leaf.y)), 1.0, max(blur, 0.45));
+            float shade = (0.72 + 0.60 * chance) * vein * (1.0 - 0.16 * float(layer));
+            return mix(shade, 0.92, blur * 0.7);
+        }
+    }
+    return 0.0;
+}
+
+// Еловая лапа: стебель посередине, хвоинки отходят в стороны и вперёд.
+float needle_paw(vec2 place, float card, float pixel) {
+    const float COUNT = 9.0; // хвоинок вдоль лапы
+    float across = place.x * 2.0 - 1.0;
+    float away = abs(across);
+    float blur = smoothstep(0.40, 1.10, pixel * COUNT);
+    // Откуда растёт хвоинка, которая прошла бы через эту точку.
+    float root = place.y - away * 0.34;
+    float row = root * COUNT + card * 0.37;
+    float number = floor(row);
+    float chance = hash(vec2(number, card + step(0.0, across) * 31.0));
+    // К концу лапа сужается, а каждая хвоинка чуть длиннее или короче.
+    float taper = pow(clamp(1.0 - root, 0.0, 1.0), 0.65) * smoothstep(-0.12, 0.16, root);
+    float reach = taper * (0.45 + 0.55 * chance);
+    float shade = (0.70 + 0.55 * chance) * (0.80 + 0.35 * place.y);
+    if (away < reach) {
+        float thickness = 0.46 * (1.0 - 0.80 * away / reach);
+        if (abs(row - number - 0.5) < thickness + blur * 0.45) {
+            return mix(shade, 0.92, blur * 0.7);
+        }
+    }
+    return away < 0.045 && place.y < 0.96 ? 0.55 : 0.0;
+}
+
+// Яркость листа в этой точке карточки. 0: просвет, пиксель нужно отбросить.
+// leaf: xy место на карточке (см. assets/blender/foliage.py), z что вырезать.
+float foliage(vec3 leaf, float pixel) {
+    float card = floor(leaf.x * 0.5);
+    vec2 place = vec2(leaf.x - 2.0 * card, leaf.y);
+    return leaf.z < 1.5 ? needle_paw(place, card, pixel) : leaf_bunch(place, card, pixel);
+}

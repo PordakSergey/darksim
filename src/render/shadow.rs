@@ -27,6 +27,7 @@ const SIZE: u32 = 4096;
 const DEPTH_MARGIN: f32 = 40.0;
 
 const VERTEX_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shadow.vert.spv"));
+const LEAFY_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shadow_foliage.frag.spv"));
 
 /// Совпадает с `Push` в `shadow.vert`.
 #[repr(C)]
@@ -40,6 +41,8 @@ pub struct ShadowMap {
     pub image: Image,
     pub sampler: vk::Sampler,
     pipeline: Pipeline,
+    /// То же, но с просветами между листьями.
+    leafy: Pipeline,
 }
 
 impl ShadowMap {
@@ -50,27 +53,31 @@ impl ShadowMap {
         };
         let usage = vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
         let image = Image::new(ctx, "карта теней", DEPTH_FORMAT, extent, 1, usage)?;
-        let pipeline = Pipeline::new(
-            ctx,
-            &PipelineDesc {
-                vertex: VERTEX_SHADER,
-                fragment: None,
-                input: VertexInput::Position,
-                color_format: None,
-                blend: Blend::Replace,
-                depth: true,
-                depth_bias: true,
-                // Здесь картинка не перевёрнута по Y, и лицевая сторона поменялась
-                // бы с изнанкой. Проще рисовать обе.
-                cull_back: false,
-                set_layouts: &[],
-                push: Some((size_of::<ShadowPush>(), vk::ShaderStageFlags::VERTEX)),
-            },
-        )?;
+        let pipeline = |ctx: &Context, fragment| {
+            Pipeline::new(
+                ctx,
+                &PipelineDesc {
+                    vertex: VERTEX_SHADER,
+                    fragment,
+                    input: VertexInput::Position,
+                    color_format: None,
+                    blend: Blend::Replace,
+                    depth: true,
+                    depth_bias: true,
+                    // Здесь картинка не перевёрнута по Y, и лицевая сторона поменялась
+                    // бы с изнанкой. Проще рисовать обе. А у листвы обе стороны
+                    // уже есть в модели, и второй раз она рисовалась бы зря.
+                    cull_back: fragment.is_some(),
+                    set_layouts: &[],
+                    push: Some((size_of::<ShadowPush>(), vk::ShaderStageFlags::VERTEX)),
+                },
+            )
+        };
         Ok(Self {
             image,
             sampler: create_sampler(ctx)?,
-            pipeline,
+            pipeline: pipeline(ctx, None)?,
+            leafy: pipeline(ctx, Some(LEAFY_SHADER))?,
         })
     }
 
@@ -119,6 +126,9 @@ impl ShadowMap {
             device.cmd_set_scissor(cmd, 0, &[area]);
             self.pipeline.push(device, cmd, push);
             geometry.draw_casters(device, cmd);
+            self.leafy.bind(device, cmd);
+            self.leafy.push(device, cmd, push);
+            geometry.draw_leafy_casters(device, cmd);
             device.cmd_end_rendering(cmd);
         }
 
@@ -128,6 +138,7 @@ impl ShadowMap {
 
     pub fn destroy(&mut self, ctx: &mut Context) {
         self.pipeline.destroy(ctx);
+        self.leafy.destroy(ctx);
         unsafe { ctx.device.destroy_sampler(self.sampler, None) };
         self.image.destroy(ctx);
     }

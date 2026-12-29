@@ -63,6 +63,22 @@ pub const SETTLER_HOE: &[u8] = include_bytes!("../../assets/models/settler_hoe.g
 /// Материалы с таким началом имени светятся только в темноте.
 const LAMP_PREFIX: &str = "lamp_";
 
+/// Что шейдер вырезает из карточки. Совпадает с `shaders/foliage.glsl`.
+const NEEDLES: f32 = 1.0;
+const LEAVES: f32 = 2.0;
+
+/// Хвоя или листья, решает имя материала.
+fn leaf_shape(material: &str) -> Option<f32> {
+    let starts = |names: &[&str]| names.iter().any(|name| material.starts_with(name));
+    if starts(&["needles", "pine"]) {
+        Some(NEEDLES)
+    } else if starts(&["oak", "birch", "leaves"]) {
+        Some(LEAVES)
+    } else {
+        None
+    }
+}
+
 /// Собирает все части модели в один меш. Текстур нет: цвет каждой части
 /// берётся из её материала и записывается в вершины.
 pub fn load(bytes: &[u8]) -> Result<MeshData> {
@@ -115,9 +131,30 @@ pub fn load(bytes: &[u8]) -> Result<MeshData> {
                 position,
                 normal,
                 color,
+                leaf: [0.0; 3],
             }));
-        mesh.indices
-            .extend(indices.into_u32().map(|index| first + index));
+        let indices = indices.into_u32().map(|index| first + index);
+        mesh.indices.extend(indices.clone());
+
+        let shape = material.name().and_then(leaf_shape);
+        if let (Some(shape), Some(places)) = (shape, reader.read_tex_coords(0)) {
+            let vertices = &mut mesh.vertices[first as usize..];
+            for (vertex, [u, v]) in vertices.iter_mut().zip(places.into_f32()) {
+                // Номера карточек идут с единицы, у сердцевины кроны его нет.
+                if u > 1.5 {
+                    // glTF считает v сверху вниз, а Blender снизу вверх.
+                    vertex.leaf = [u, 1.0 - v, shape];
+                }
+            }
+            // Карточка тонкая, и видно её с обеих сторон, а изнанку треугольников
+            // видеокарта не рисует. Добавляем такие же, но повёрнутые.
+            let indices: Vec<u32> = indices.collect();
+            for &[a, b, c] in indices.as_chunks::<3>().0 {
+                if mesh.vertices[a as usize].leaf[2] > 0.0 {
+                    mesh.indices.extend([a, c, b]);
+                }
+            }
+        }
     }
     ensure!(!mesh.indices.is_empty(), "модель пустая");
     Ok(mesh)

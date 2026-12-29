@@ -159,6 +159,8 @@ impl VertexInput {
                 vk::Format::R32_SFLOAT,
                 offset_of!(Instance, flexibility),
             ),
+            // Нужно и теням: по нему вырезаются листья.
+            attribute(11, 0, vec3, offset_of!(Vertex, leaf)),
         ];
         let rest = [
             attribute(1, 0, vec3, offset_of!(Vertex, normal)),
@@ -227,7 +229,7 @@ impl Geometry<'_> {
     pub fn draw(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         self.draw_terrain(device, cmd);
         self.draw_roofs(device, cmd);
-        self.draw_objects(device, cmd, |_| true);
+        self.draw_objects(device, cmd, |_, _| true);
     }
 
     /// Трава рисуется только в основном проходе. Её тени и отражения почти не
@@ -261,13 +263,18 @@ impl Geometry<'_> {
         counts
     }
 
-    /// Только то, что отбрасывает тень. Плоская подсветка клеток не отбрасывает.
+    /// То, что отбрасывает тень, кроме листвы. Плоская подсветка клеток не отбрасывает.
     pub fn draw_casters(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         self.draw_terrain(device, cmd);
         self.draw_roofs(device, cmd);
-        self.draw_objects(device, cmd, |mesh| {
-            !matches!(mesh, MeshKind::Plane | MeshKind::Snowflake)
+        self.draw_objects(device, cmd, |kind, mesh| {
+            !mesh.is_leafy && !matches!(kind, MeshKind::Plane | MeshKind::Snowflake)
         });
+    }
+
+    /// Деревья и кусты с листвой: их тень рисует отдельный шейдер.
+    pub fn draw_leafy_casters(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
+        self.draw_objects(device, cmd, |_, mesh| mesh.is_leafy);
     }
 
     fn draw_roofs(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
@@ -295,11 +302,13 @@ impl Geometry<'_> {
         &self,
         device: &ash::Device,
         cmd: vk::CommandBuffer,
-        filter: impl Fn(MeshKind) -> bool,
+        filter: impl Fn(MeshKind, &GpuMesh) -> bool,
     ) {
-        for call in self.draw_calls.iter().filter(|call| filter(call.mesh)) {
+        for call in self.draw_calls {
             let mesh = &self.meshes[call.mesh as usize];
-            draw_mesh(device, cmd, mesh, self.instances, call.first, call.count);
+            if filter(call.mesh, mesh) {
+                draw_mesh(device, cmd, mesh, self.instances, call.first, call.count);
+            }
         }
     }
 }

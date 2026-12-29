@@ -17,7 +17,8 @@ from mathutils import Matrix, Vector
 # Blender не ищет модули рядом со скриптом, подсказываем ему папку.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
-from common import Builder, run  # noqa: E402
+from common import run  # noqa: E402
+from foliage import FoliageBuilder  # noqa: E402
 
 # Комки листвы: середина и радиус. По ним же расставлены ягоды.
 CLUMPS = [
@@ -29,7 +30,7 @@ CLUMPS = [
 ]
 
 
-class BushBuilder(Builder):
+class BushBuilder(FoliageBuilder):
     def blob(self, center, radius, subdivisions, wobble, choose):
         """Гранёный шар. `choose` выбирает материал по нормали грани."""
         made = bmesh.ops.create_icosphere(
@@ -44,13 +45,8 @@ class BushBuilder(Builder):
 def berry_bush():
     b = BushBuilder("berry_bush", 5)
 
-    def leaves(normal):
-        if normal.z > 0.55:
-            return "leaves_top"
-        return "leaves" if normal.z > -0.1 else "leaves_dark"
-
     for center, radius in CLUMPS:
-        b.blob(center, radius, 2, radius * 0.16, leaves)
+        b.clump(center, radius, 1.0, ("leaves_dark", "leaves", "leaves_top"), core=0.80)
     # Голые прутья торчат из листвы: куст старый.
     for angle in (0.4, 2.3, 4.0, 5.3):
         out = Vector((math.cos(angle), math.sin(angle), 0))

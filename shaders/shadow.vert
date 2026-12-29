@@ -9,6 +9,10 @@
 layout(location = 0) in vec3 in_position;
 layout(location = 3) in mat4 in_model;
 layout(location = 9) in float in_flexibility;
+layout(location = 11) in vec3 in_leaf;
+
+// Нужно только листве, см. shadow_foliage.frag.
+layout(location = 0) out vec3 out_leaf;
 
 layout(push_constant) uniform Push {
     mat4 sun_view_proj;
@@ -16,6 +20,7 @@ layout(push_constant) uniform Push {
 } push;
 
 void main() {
+    out_leaf = in_leaf;
     vec3 position = (in_model * vec4(in_position, 1.0)).xyz;
     position = apply_wind(position, in_model[3].xyz, in_flexibility, push.wind);
     gl_Position = push.sun_view_proj * vec4(position, 1.0);

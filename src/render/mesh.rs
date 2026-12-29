@@ -20,6 +20,9 @@ pub struct Vertex {
     /// RGB и свечение: 0 обычная поверхность, 1 светится всегда (магия, огонь),
     /// -1 светится в темноте (окна).
     pub color: [f32; 4],
+    /// Листва: место на карточке и что на ней вырезать (`model::leaf_shape`).
+    /// У всего остального нули.
+    pub leaf: [f32; 3],
 }
 
 /// Меш в обычной памяти.
@@ -98,6 +101,10 @@ impl MeshData {
         self
     }
 
+    pub fn is_leafy(&self) -> bool {
+        self.vertices.iter().any(|vertex| vertex.leaf[2] > 0.0)
+    }
+
     fn cube() -> Self {
         let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
         let mut mesh = Self::default();
@@ -128,6 +135,7 @@ impl MeshData {
                     position: position.map(|v: f32| v * SIZE),
                     normal: Vec3::new(x, y, z).normalize().to_array(),
                     color: [0.62, 0.66, 0.74, 0.0],
+                    leaf: [0.0; 3],
                 });
             }
             // Порядок вершин зависит от того, сколько осей отражено.
@@ -159,6 +167,7 @@ impl MeshData {
                 normal,
                 // Белый: цвет задаёт сам объект.
                 color: [1.0, 1.0, 1.0, 0.0],
+                leaf: [0.0; 3],
             });
         }
         self.indices
@@ -171,6 +180,8 @@ pub struct GpuMesh {
     pub vertices: Buffer,
     pub indices: Buffer,
     pub index_count: u32,
+    /// Есть ли листва: её тень рисуется с просветами.
+    pub is_leafy: bool,
 }
 
 impl GpuMesh {
@@ -191,6 +202,7 @@ impl GpuMesh {
                 vk::BufferUsageFlags::INDEX_BUFFER,
             )?,
             index_count: data.indices.len() as u32,
+            is_leafy: data.is_leafy(),
         })
     }
 
@@ -220,11 +232,17 @@ mod tests {
         let is_grass = |kind| matches!(kind, MeshKind::GrassShort | MeshKind::GrassTall);
         for kind in MeshKind::ALL.into_iter().filter(|&kind| !is_grass(kind)) {
             let mesh = MeshData::new(kind).unwrap();
+            // Листва освещена как мягкий объём: у сердцевины нормали сглажены, а
+            // карточки видны с обеих сторон.
+            let least = if mesh.is_leafy() { 0.0 } else { 0.99 };
             for triangle in mesh.indices.chunks(3) {
                 let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
                 let [pa, pb, pc] = [a, b, c].map(|v| Vec3::from(v.position));
+                if a.leaf[2] > 0.0 {
+                    continue;
+                }
                 let winding = (pb - pa).cross(pc - pa).normalize();
-                assert!(winding.dot(Vec3::from(a.normal)) > 0.99, "{kind:?}");
+                assert!(winding.dot(Vec3::from(a.normal)) > least, "{kind:?}");
             }
         }
     }

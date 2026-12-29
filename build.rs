@@ -10,7 +10,7 @@ use std::{
     process::Command,
 };
 
-const SHADERS: [&str; 15] = [
+const SHADERS: [&str; 16] = [
     "scene.vert",
     "scene.frag",
     "water.vert",
@@ -20,6 +20,7 @@ const SHADERS: [&str; 15] = [
     "smoke.vert",
     "smoke.frag",
     "shadow.vert",
+    "shadow_foliage.frag",
     "fullscreen.vert",
     "bloom_down.frag",
     "bloom_up.frag",

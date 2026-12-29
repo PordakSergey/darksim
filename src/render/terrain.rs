@@ -181,6 +181,7 @@ fn add_ground(
             position: relief.position(x, z).to_array(),
             normal: relief.normal(x, z).to_array(),
             color: (relief.color(x, z) * shade).extend(0.0).to_array(),
+            leaf: [0.0; 3],
         });
     }
     mesh.indices
@@ -234,6 +235,7 @@ fn add_facet(mesh: &mut MeshData, relief: &Relief, points: [Vec3; 3], ground: Op
             position: point.to_array(),
             normal: normal.to_array(),
             color: color.extend(0.0).to_array(),
+            leaf: [0.0; 3],
         });
     }
     mesh.indices.extend([first, first + 1, first + 2]);

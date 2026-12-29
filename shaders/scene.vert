@@ -18,6 +18,7 @@ layout(location = 7) in vec4 in_tint; // rgb: оттенок, a: 1, если о�
 layout(location = 8) in vec4 in_overlay; // rgb: цвет выделения, a: сила
 layout(location = 9) in float in_flexibility; // насколько гнётся на ветру
 layout(location = 10) in float in_surface; // 0 обычный объект, 1 земля, 2 трава, 3 призрак, 4 на улице, 5 крыша
+layout(location = 11) in vec3 in_leaf; // листва, см. foliage.glsl
 
 // Вид сверху: какие клетки закрыты полом или стеной.
 layout(set = 0, binding = 3) uniform sampler2D cover_map;
@@ -29,6 +30,7 @@ layout(location = 3) out vec4 out_overlay;
 layout(location = 4) out float out_distance;
 layout(location = 5) out vec3 out_position;
 layout(location = 6) out float out_surface;
+layout(location = 7) out vec3 out_leaf;
 
 // Издалека травинка тоньше пикселя и только рябит. Поэтому с расстоянием трава
 // опускается в землю и к концу исчезает совсем.
@@ -38,6 +40,7 @@ const float GRASS_FADE_END = 80.0;
 void main() {
     vec4 position = in_model * vec4(in_position, 1.0);
     out_surface = in_surface;
+    out_leaf = in_leaf;
     if (in_surface > 1.5 && in_surface < 2.5) {
         vec3 root = in_model[3].xyz;
         float fade = smoothstep(GRASS_FADE_END, GRASS_FADE_START,

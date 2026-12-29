@@ -10,6 +10,7 @@
 layout(set = 0, binding = 3) uniform sampler2D cover_map;
 
 #include "noise.glsl"
+#include "foliage.glsl"
 #include "snow.glsl"
 #include "ring.glsl"
 
@@ -20,6 +21,7 @@ layout(location = 3) in vec4 in_overlay;
 layout(location = 4) in float in_distance;
 layout(location = 5) in vec3 in_position;
 layout(location = 6) in float in_surface;
+layout(location = 7) in vec3 in_leaf;
 
 // rgb: цвет (может быть ярче 1), a: насколько пиксель светится. По a строится ореол.
 layout(location = 0) out vec4 out_color;
@@ -74,6 +76,8 @@ float shingles(vec3 normal) {
 }
 
 void main() {
+    // Считаем до первого discard: после него соседних пикселей может не быть.
+    float leaf_pixel = max(length(dFdx(in_leaf.xy)), length(dFdy(in_leaf.xy)));
     // Под водой ничего не рисуем. Это важно для отражения: оттуда, где стоит
     // зеркальная камера, видны подводные части берега.
     if (in_position.y < -0.06) {
@@ -94,9 +98,22 @@ void main() {
         }
     }
 
+    bool is_leaf = in_leaf.z > 0.5;
+    float leaf_shade = 1.0;
+    if (is_leaf) {
+        leaf_shade = foliage(in_leaf, leaf_pixel);
+        if (leaf_shade <= 0.0) {
+            discard;
+        }
+    }
+
     vec3 normal = normalize(in_normal);
     // Чем прямее свет падает на поверхность, тем она ярче (закон Ламберта).
     float sun = max(dot(normal, globals.to_sun.xyz), 0.0);
+    if (is_leaf) {
+        // Лист тонкий и просвечивает: отвёрнутая от солнца сторона не чёрная.
+        sun = max(dot(normal, globals.to_sun.xyz) * 0.75 + 0.25, 0.0);
+    }
     if (sun > 0.0) {
         sun *= sun_visibility(in_position, normal);
     }
@@ -113,6 +130,7 @@ void main() {
     if (in_surface > 0.5 && in_surface < 1.5) {
         surface *= ground_grain();
     }
+    surface *= leaf_shade;
     if (is_roof) {
         surface *= shingles(normal);
     }
@@ -124,7 +142,9 @@ void main() {
         float steep = in_surface < 1.5 ? 0.52 : 0.25;
         float strength = in_surface > 1.5 && in_surface < 2.5 ? 0.80 : 0.96;
         vec3 up = in_surface > 1.5 && in_surface < 2.5 ? vec3(0.0, 1.0, 0.0) : normal;
-        surface = mix(surface, SNOW_COLOR, snow_cover(in_position, up, steep, is_roof) * strength);
+        // Под снегом листья и хвоя ещё угадываются.
+        vec3 snow = SNOW_COLOR * mix(1.0, leaf_shade, 0.55);
+        surface = mix(surface, snow, snow_cover(in_position, up, steep, is_roof) * strength);
     }
     vec3 color = mix(surface * light, in_color * (is_lamp ? LAMP_STRENGTH : GLOW_STRENGTH), glow);
     // Подмешиваем цвет выделения, но оставляем тени, чтобы была видна форма.
