@@ -1,0 +1,239 @@
+//! Геометрия: вершины и треугольники.
+
+use anyhow::Result;
+use ash::vk;
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+
+use super::{buffer::Buffer, context::Context, model};
+use crate::world::MeshKind;
+
+/// Вершина в том виде, в каком её читает видеокарта.
+/// `repr(C)` запрещает Rust переставлять поля, `Pod` разрешает
+/// смотреть на структуру как на набор байтов.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    /// Нормаль: куда «смотрит» поверхность. Нужна для освещения.
+    pub normal: [f32; 3],
+    /// RGB и свечение: 0 обычная поверхность, 1 светится всегда (магия, огонь),
+    /// -1 светится в темноте (окна).
+    pub color: [f32; 4],
+}
+
+/// Меш в обычной памяти.
+#[derive(Default)]
+pub struct MeshData {
+    pub vertices: Vec<Vertex>,
+    /// Каждые три индекса задают треугольник. Так общие вершины не повторяются.
+    pub indices: Vec<u32>,
+}
+
+impl MeshData {
+    pub fn new(kind: MeshKind) -> Result<Self> {
+        match kind {
+            MeshKind::Cube => Ok(Self::cube()),
+            MeshKind::Plane => Ok(Self::plane()),
+            MeshKind::Spruce => model::load(model::SPRUCE),
+            MeshKind::DeadTree => model::load(model::DEAD_TREE),
+            MeshKind::CursedTree => model::load(model::CURSED_TREE),
+            MeshKind::WallPost => model::load(model::WALL_POST),
+            MeshKind::WallArm => model::load(model::WALL_ARM),
+            MeshKind::Door => model::load(model::DOOR),
+            MeshKind::DoorLeaf => model::load(model::DOOR_LEAF),
+            MeshKind::Window => model::load(model::WINDOW),
+            MeshKind::Torch => model::load(model::TORCH),
+            MeshKind::Bed => model::load(model::BED),
+            MeshKind::Blanket => model::load(model::BLANKET),
+            MeshKind::BerryBush => model::load(model::BERRY_BUSH),
+            MeshKind::Berries => model::load(model::BERRIES),
+            MeshKind::Floor => model::load(model::FLOOR),
+            MeshKind::FloorQuarter => model::load(model::FLOOR_QUARTER),
+            MeshKind::StoneWallPost => model::load(model::STONE_WALL_POST),
+            MeshKind::StoneWallArm => model::load(model::STONE_WALL_ARM),
+            MeshKind::StoneFloor => model::load(model::STONE_FLOOR),
+            MeshKind::StoneFloorQuarter => model::load(model::STONE_FLOOR_QUARTER),
+            MeshKind::StoneDoor => model::load(model::STONE_DOOR),
+            MeshKind::StoneWindow => model::load(model::STONE_WINDOW),
+            MeshKind::StoneTorch => model::load(model::STONE_TORCH),
+            MeshKind::StoneBed => model::load(model::STONE_BED),
+            MeshKind::Hearth => model::load(model::HEARTH),
+            MeshKind::StoneHearth => model::load(model::STONE_HEARTH),
+            MeshKind::HearthFire => model::load(model::HEARTH_FIRE),
+            MeshKind::Snowflake => Ok(Self::snowflake()),
+            MeshKind::GrassShort => model::load(model::GRASS_SHORT).map(Self::with_ground_light),
+            MeshKind::GrassTall => model::load(model::GRASS_TALL).map(Self::with_ground_light),
+            MeshKind::SettlerBody => model::load(model::SETTLER_BODY),
+            MeshKind::SettlerCloak => model::load(model::SETTLER_CLOAK),
+            MeshKind::SettlerArm => model::load(model::SETTLER_ARM),
+            MeshKind::SettlerLeg => model::load(model::SETTLER_LEG),
+            MeshKind::SettlerAxe => model::load(model::SETTLER_AXE),
+            MeshKind::SettlerHammer => model::load(model::SETTLER_HAMMER),
+            MeshKind::SettlerPickaxe => model::load(model::SETTLER_PICKAXE),
+            MeshKind::SettlerHoe => model::load(model::SETTLER_HOE),
+            MeshKind::LogPile => model::load(model::LOG_PILE),
+            MeshKind::BerryBasket => model::load(model::BERRY_BASKET),
+            MeshKind::TurnipCrate => model::load(model::TURNIP_CRATE),
+            MeshKind::CropPlot => model::load(model::CROP_PLOT),
+            MeshKind::CropSprouts => model::load(model::CROP_SPROUTS),
+            MeshKind::CropLeaves => model::load(model::CROP_LEAVES),
+            MeshKind::CropRoots => model::load(model::CROP_ROOTS),
+            MeshKind::StonePile => model::load(model::STONE_PILE),
+        }
+    }
+
+    /// Направляет все нормали вверх: трава освещается так же, как земля под
+    /// ней. Иначе повёрнутые от солнца травинки торчали бы чёрными штрихами.
+    fn with_ground_light(mut self) -> Self {
+        for vertex in &mut self.vertices {
+            vertex.normal = Vec3::Y.to_array();
+        }
+        self
+    }
+
+    fn cube() -> Self {
+        let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+        let mut mesh = Self::default();
+        // У каждой грани свои 4 вершины: нормали на рёбрах у граней разные.
+        for (u, v) in [(y, z), (z, y), (z, x), (x, z), (x, y), (y, x)] {
+            mesh.add_square(u.cross(v) * 0.5, u, v);
+        }
+        mesh
+    }
+
+    /// Хлопок снега: крошечный восьмигранник.
+    fn snowflake() -> Self {
+        const SIZE: f32 = 0.018;
+        let mut mesh = Self::default();
+        for (x, y, z) in [
+            (1.0, 1.0, 1.0),
+            (-1.0, 1.0, 1.0),
+            (1.0, -1.0, 1.0),
+            (-1.0, -1.0, 1.0),
+            (1.0, 1.0, -1.0),
+            (-1.0, 1.0, -1.0),
+            (1.0, -1.0, -1.0),
+            (-1.0, -1.0, -1.0),
+        ] {
+            let first = mesh.vertices.len() as u32;
+            for position in [[x, 0.0, 0.0], [0.0, y, 0.0], [0.0, 0.0, z]] {
+                mesh.vertices.push(Vertex {
+                    position: position.map(|v: f32| v * SIZE),
+                    normal: Vec3::new(x, y, z).normalize().to_array(),
+                    color: [0.62, 0.66, 0.74, 0.0],
+                });
+            }
+            // Порядок вершин зависит от того, сколько осей отражено.
+            let order = if x * y * z > 0.0 {
+                [0, 1, 2]
+            } else {
+                [0, 2, 1]
+            };
+            mesh.indices.extend(order.map(|index| first + index));
+        }
+        mesh
+    }
+
+    fn plane() -> Self {
+        let mut mesh = Self::default();
+        mesh.add_square(Vec3::ZERO, Vec3::Z, Vec3::X);
+        mesh
+    }
+
+    /// Квадрат 1×1 со сторонами вдоль `u` и `v`. Смотрит в сторону `u × v`:
+    /// оттуда его вершины идут против часовой стрелки. По этому порядку
+    /// видеокарта отличает лицевую сторону от изнанки.
+    fn add_square(&mut self, center: Vec3, u: Vec3, v: Vec3) {
+        let first = self.vertices.len() as u32;
+        let normal = u.cross(v).to_array();
+        for corner in [-u - v, u - v, u + v, v - u] {
+            self.vertices.push(Vertex {
+                position: (center + corner * 0.5).to_array(),
+                normal,
+                // Белый: цвет задаёт сам объект.
+                color: [1.0, 1.0, 1.0, 0.0],
+            });
+        }
+        self.indices
+            .extend([0, 1, 2, 0, 2, 3].map(|index| first + index));
+    }
+}
+
+/// Меш в памяти видеокарты.
+pub struct GpuMesh {
+    pub vertices: Buffer,
+    pub indices: Buffer,
+    pub index_count: u32,
+}
+
+impl GpuMesh {
+    pub fn upload(ctx: &mut Context, pool: vk::CommandPool, data: &MeshData) -> Result<Self> {
+        Ok(Self {
+            vertices: Buffer::upload(
+                ctx,
+                pool,
+                "вершины",
+                &data.vertices,
+                vk::BufferUsageFlags::VERTEX_BUFFER,
+            )?,
+            indices: Buffer::upload(
+                ctx,
+                pool,
+                "индексы",
+                &data.indices,
+                vk::BufferUsageFlags::INDEX_BUFFER,
+            )?,
+            index_count: data.indices.len() as u32,
+        })
+    }
+
+    pub fn destroy(&mut self, ctx: &mut Context) {
+        self.vertices.destroy(ctx);
+        self.indices.destroy(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes() {
+        let cube = MeshData::new(MeshKind::Cube).unwrap();
+        assert_eq!((cube.vertices.len(), cube.indices.len()), (24, 36));
+        let plane = MeshData::new(MeshKind::Plane).unwrap();
+        assert_eq!((plane.vertices.len(), plane.indices.len()), (4, 6));
+    }
+
+    /// Порядок вершин каждого треугольника должен соответствовать нормали,
+    /// иначе грань исчезнет из-за отсечения изнанки.
+    #[test]
+    fn winding_matches_normals() {
+        // У травы нормали намеренно не совпадают с гранями.
+        let is_grass = |kind| matches!(kind, MeshKind::GrassShort | MeshKind::GrassTall);
+        for kind in MeshKind::ALL.into_iter().filter(|&kind| !is_grass(kind)) {
+            let mesh = MeshData::new(kind).unwrap();
+            for triangle in mesh.indices.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
+                let [pa, pb, pc] = [a, b, c].map(|v| Vec3::from(v.position));
+                let winding = (pb - pa).cross(pc - pa).normalize();
+                assert!(winding.dot(Vec3::from(a.normal)) > 0.99, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cube_normals_point_outward() {
+        for vertex in MeshData::new(MeshKind::Cube).unwrap().vertices {
+            assert!(Vec3::from(vertex.position).dot(Vec3::from(vertex.normal)) > 0.0);
+        }
+    }
+
+    #[test]
+    fn plane_faces_up() {
+        for vertex in MeshData::new(MeshKind::Plane).unwrap().vertices {
+            assert_eq!(vertex.normal, [0.0, 1.0, 0.0]);
+        }
+    }
+}

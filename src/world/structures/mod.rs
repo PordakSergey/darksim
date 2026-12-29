@@ -1,0 +1,246 @@
+//! То, что строится по клеткам: стены, окна, двери, пол и факелы.
+
+mod design;
+mod light_mask;
+mod parts;
+mod rooms;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    f32::consts::FRAC_PI_2,
+};
+
+use glam::Vec3;
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    area::{SIDES, TilePos, offset},
+    map::{Map, TileKind},
+    picking::Aabb,
+    scene::Object,
+};
+use rooms::Rooms;
+
+pub use design::{Design, Material, Structure};
+pub use light_mask::MASK_SIZE;
+pub use parts::open_door;
+pub use rooms::Room;
+
+/// Размеры стены, как у моделей в `assets/blender/structures.py`.
+const WALL_HEIGHT: f32 = 1.15;
+const HALF_THICKNESS: f32 = 0.23;
+
+/// В клетке два слоя: пол и то, что на нём стоит. Под стенами пола нет.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Structures {
+    #[serde(with = "crate::save::pairs")]
+    standing: BTreeMap<TilePos, Design>,
+    /// Из чего пол в клетке.
+    #[serde(with = "crate::save::pairs")]
+    floors: BTreeMap<TilePos, Material>,
+    /// Скалы: к ним примыкают стены, и комнату они замыкают наравне со стенами.
+    #[serde(skip)]
+    rocks: BTreeSet<TilePos>,
+    #[serde(skip)]
+    rooms: Rooms,
+}
+
+impl Structures {
+    /// То, что стоит в клетке. Пол сюда не относится.
+    pub fn standing(&self, tile: TilePos) -> Option<Structure> {
+        self.standing_design(tile).map(|design| design.structure)
+    }
+
+    /// То же вместе с материалом.
+    pub fn standing_design(&self, tile: TilePos) -> Option<Design> {
+        self.standing.get(&tile).copied()
+    }
+
+    pub fn has_floor(&self, tile: TilePos) -> bool {
+        self.floors.contains_key(&tile)
+    }
+
+    pub fn floor(&self, tile: TilePos) -> Option<Material> {
+        self.floors.get(&tile).copied()
+    }
+
+    /// Запоминает, где скалы. Нужно один раз для новой карты.
+    pub fn set_rocks(&mut self, map: &Map) {
+        let rocks = map.tiles().filter(|(.., tile)| tile.kind == TileKind::Rock);
+        self.rocks = rocks.map(|(x, z, _)| (x as i32, z as i32)).collect();
+    }
+
+    /// Скалу выкопали. Потом нужно вызвать `update_rooms`.
+    pub fn remove_rock(&mut self, tile: TilePos) {
+        self.rocks.remove(&tile);
+    }
+
+    /// После серии изменений нужно вызвать `update_rooms`.
+    pub fn set(&mut self, tile: TilePos, design: impl Into<Design>) {
+        let design = design.into();
+        if design.structure == Structure::Floor {
+            self.floors.insert(tile, design.material);
+            return;
+        }
+        if design.structure.is_barrier() {
+            self.floors.remove(&tile);
+        }
+        self.standing.insert(tile, design);
+    }
+
+    /// Сносит то, что стоит в клетке, а если там только пол, то пол.
+    /// Возвращает то, что снёс.
+    pub fn remove(&mut self, tile: TilePos) -> Option<Design> {
+        let standing = self.standing.remove(&tile);
+        standing.or_else(|| self.floors.remove(&tile).map(floor_of))
+    }
+
+    /// Все постройки: сначала пол, потом то, что на нём стоит.
+    pub fn iter(&self) -> impl Iterator<Item = (TilePos, Design)> {
+        let floors = self.floors.iter();
+        let floors = floors.map(|(&tile, &material)| (tile, floor_of(material)));
+        let standing = self.standing.iter().map(|(&tile, &what)| (tile, what));
+        floors.chain(standing)
+    }
+
+    /// Блоки, по которым мышь попадает в стену, окно или дверь. Начало координат
+    /// в середине клетки на земле. Блоков два: вдоль X и вдоль Z, и каждый
+    /// тянется к тем соседям, с которыми стена соединена.
+    pub fn pick_boxes(&self, tile: TilePos) -> [Aabb; 2] {
+        let reach = |side| {
+            let joined = self.joins_walls(offset(tile, side));
+            if joined { 0.5 } else { HALF_THICKNESS }
+        };
+        [
+            Aabb {
+                min: Vec3::new(-reach((-1, 0)), 0.0, -HALF_THICKNESS),
+                max: Vec3::new(reach((1, 0)), WALL_HEIGHT, HALF_THICKNESS),
+            },
+            Aabb {
+                min: Vec3::new(-HALF_THICKNESS, 0.0, -reach((0, -1))),
+                max: Vec3::new(HALF_THICKNESS, WALL_HEIGHT, reach((0, 1))),
+            },
+        ]
+    }
+
+    /// Куда направлены ноги у спящего в этой клетке. Изголовье кровати стоит
+    /// у стены.
+    pub fn bed_facing(&self, tile: TilePos) -> f32 {
+        parts::bed_turns(tile, |tile| self.joins_walls(tile)) as f32 * FRAC_PI_2
+    }
+
+    /// Комната, в которой находится клетка. `None` на улице и в самой стене.
+    pub fn room_at(&self, tile: TilePos) -> Option<&Room> {
+        self.rooms.at(tile)
+    }
+
+    pub fn rooms(&self) -> impl Iterator<Item = &Room> {
+        self.rooms.iter()
+    }
+
+    pub fn update_rooms(&mut self) {
+        self.rooms = Rooms::find(
+            |tile| self.standing_design(tile),
+            |tile| self.rocks.contains(&tile),
+        );
+    }
+
+    /// Горит ли свет хотя бы в одной комнате, куда выходит окно.
+    fn window_is_lit(&self, tile: TilePos) -> bool {
+        SIDES
+            .iter()
+            .filter_map(|&side| self.room_at(offset(tile, side)))
+            .any(|room| room.torches > 0)
+    }
+
+    /// Насколько каждый участок карты задерживает свет (см. `light_mask`).
+    pub fn light_mask(&self) -> Vec<u8> {
+        light_mask::build(self)
+    }
+
+    /// Детали, из которых состоит постройка в клетке. `ground`: высота земли.
+    pub fn objects(&self, tile: TilePos, design: Design, ground: f32) -> Vec<Object> {
+        self.planned_objects(tile, design, ground, |_| false)
+    }
+
+    /// То же для примерки: как будто в клетках, где `planned`, уже стоит стена.
+    pub fn planned_objects(
+        &self,
+        tile: TilePos,
+        design: Design,
+        ground: f32,
+        planned: impl Fn(TilePos) -> bool,
+    ) -> Vec<Object> {
+        let mut parts = parts::objects(
+            tile,
+            design,
+            ground,
+            |tile| planned(tile) || self.joins_walls(tile),
+            |tile| self.floor(tile),
+        );
+        if design.structure == Structure::Window && self.window_is_lit(tile) {
+            for part in &mut parts {
+                part.lit = true;
+            }
+        }
+        parts
+    }
+
+    /// Тянется ли к этой клетке соседняя стена: там преграда или скала.
+    fn joins_walls(&self, tile: TilePos) -> bool {
+        self.standing(tile).is_some_and(Structure::is_barrier) || self.rocks.contains(&tile)
+    }
+}
+
+fn floor_of(material: Material) -> Design {
+    Design {
+        structure: Structure::Floor,
+        material,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::area::Area;
+
+    #[test]
+    fn layers() {
+        let mut structures = Structures::default();
+        let tile = (5, 5);
+        structures.set(tile, Structure::Floor);
+        structures.set(tile, Structure::Torch);
+        assert!(structures.has_floor(tile), "факел стоит на полу");
+        assert!(structures.remove(tile).is_some());
+        assert!(structures.has_floor(tile), "сначала сносится факел");
+        assert!(structures.remove(tile).is_some());
+        assert!(structures.remove(tile).is_none(), "больше ничего нет");
+
+        structures.set(tile, Structure::Floor);
+        structures.set(tile, Structure::Wall);
+        assert!(!structures.has_floor(tile));
+    }
+
+    #[test]
+    fn window_glows_only_when_the_room_has_a_torch() {
+        let mut structures = Structures::default();
+        for tile in Area::between((10, 10), (14, 14)).outline() {
+            structures.set(tile, Structure::Wall);
+        }
+        let window = (12, 10);
+        structures.set(window, Structure::Window);
+        // Факел снаружи окно не зажигает.
+        structures.set((12, 8), Structure::Torch);
+        structures.update_rooms();
+        let lit = |structures: &Structures| {
+            let parts = structures.objects(window, Structure::Window.into(), 0.0);
+            parts.iter().any(|part| part.lit)
+        };
+        assert!(!lit(&structures));
+        structures.set((12, 12), Structure::Torch);
+        structures.update_rooms();
+        assert!(lit(&structures));
+    }
+}

@@ -1,0 +1,331 @@
+//! Карта в памяти видеокарты: одна большая поверхность из `Relief`.
+//!
+//! Земля и пляжи гладкие, а скалы гранёные: у каждого треугольника своя
+//! нормаль и свой цвет, поэтому видны сколы.
+//!
+//! Лежит в памяти видеокарты постоянно и поделена на куски: когда поселенец
+//! выкопал клетку скалы, заменяются только куски рядом с ней.
+
+use std::{collections::BTreeSet, ops::Range};
+
+use anyhow::Result;
+use ash::vk;
+use glam::{Mat4, Vec3};
+
+use super::{
+    buffer::Buffer,
+    context::Context,
+    geometry::{Instance, Surface},
+    mesh::{GpuMesh, MeshData, Vertex},
+};
+use crate::world::{
+    TilePos,
+    map::{CHANGE_RADIUS, DETAIL, MAP_SIZE, Map, Relief, TileKind},
+    random,
+};
+
+/// Дно глубже этого под водой не видно, его не рисуем.
+const HIDDEN_DEPTH: f32 = -0.12;
+/// Сколько камней пытаемся положить у подножия на каждую клетку скалы.
+const STONES_PER_TILE: u32 = 7;
+
+/// Сторона куска в клетках.
+const CHUNK: usize = 16;
+/// Кусков в стороне карты.
+const CHUNKS: usize = MAP_SIZE.div_ceil(CHUNK);
+
+pub struct Terrain {
+    /// Строка за строкой. `None`, где одно море: пустых буферов в Vulkan не бывает.
+    chunks: Vec<Option<GpuMesh>>,
+    /// Один неподвижный «объект»: поверхность уже в координатах мира.
+    pub instance: Buffer,
+}
+
+impl Terrain {
+    pub fn upload(
+        ctx: &mut Context,
+        pool: vk::CommandPool,
+        map: &Map,
+        relief: &Relief,
+    ) -> Result<Self> {
+        let chunks = (0..CHUNKS * CHUNKS)
+            .map(|index| upload_chunk(ctx, pool, map, relief, index))
+            .collect::<Result<_>>()?;
+        let instance = [Instance::solid(Mat4::IDENTITY, Vec3::ONE, Surface::Ground)];
+        let usage = vk::BufferUsageFlags::VERTEX_BUFFER;
+        Ok(Self {
+            chunks,
+            instance: Buffer::upload(ctx, pool, "земля", &instance, usage)?,
+        })
+    }
+
+    /// Заменяет куски, на которых видно изменения в этих клетках.
+    /// Видеокарта не должна рисовать в этот момент.
+    pub fn update(
+        &mut self,
+        ctx: &mut Context,
+        pool: vk::CommandPool,
+        map: &Map,
+        relief: &Relief,
+        tiles: &[TilePos],
+    ) -> Result<()> {
+        for index in changed_chunks(tiles) {
+            let fresh = upload_chunk(ctx, pool, map, relief, index)?;
+            if let Some(mut old) = std::mem::replace(&mut self.chunks[index], fresh) {
+                old.destroy(ctx);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn meshes(&self) -> impl Iterator<Item = &GpuMesh> {
+        self.chunks.iter().flatten()
+    }
+
+    pub fn destroy(&mut self, ctx: &mut Context) {
+        for chunk in self.chunks.iter_mut().flatten() {
+            chunk.destroy(ctx);
+        }
+        self.instance.destroy(ctx);
+    }
+}
+
+fn upload_chunk(
+    ctx: &mut Context,
+    pool: vk::CommandPool,
+    map: &Map,
+    relief: &Relief,
+    index: usize,
+) -> Result<Option<GpuMesh>> {
+    let (x, z) = (index % CHUNKS * CHUNK, index / CHUNKS * CHUNK);
+    let mesh = build_mesh(map, relief, x..x + CHUNK, z..z + CHUNK);
+    if mesh.indices.is_empty() {
+        return Ok(None);
+    }
+    GpuMesh::upload(ctx, pool, &mesh).map(Some)
+}
+
+/// Номера кусков, до которых дотянулись изменения рельефа.
+fn changed_chunks(tiles: &[TilePos]) -> BTreeSet<usize> {
+    // Ещё одна клетка: нормали и подробность сетки зависят от соседей.
+    let radius = CHANGE_RADIUS + 1;
+    let chunk = |tile: i32| tile.clamp(0, MAP_SIZE as i32 - 1) as usize / CHUNK;
+    let range = |tile: i32| chunk(tile - radius)..=chunk(tile + radius);
+    let mut chunks = BTreeSet::new();
+    for &(x, z) in tiles {
+        for row in range(z) {
+            chunks.extend(range(x).map(|column| row * CHUNKS + column));
+        }
+    }
+    chunks
+}
+
+/// Посреди ровного луга хватает одного квадрата на клетку, а там, где рядом
+/// что-то другое, клетка делится на `DETAIL` × `DETAIL`.
+fn build_mesh(map: &Map, relief: &Relief, xs: Range<usize>, zs: Range<usize>) -> MeshData {
+    let mut mesh = MeshData::default();
+    let inside = |&(x, z, _): &(usize, usize, _)| xs.contains(&x) && zs.contains(&z);
+    for (x, z, tile) in map.tiles().filter(inside) {
+        if tile.kind == TileKind::Rock {
+            add_rock(&mut mesh, relief, x, z);
+            continue;
+        }
+        // Лёгкая «шахматная доска», чтобы были видны границы клеток.
+        // На песке её нет: пляж должен выглядеть цельным.
+        let is_dark = (x + z) % 2 == 1 && matches!(tile.kind, TileKind::Grass | TileKind::Forest);
+        let shade = if is_dark { 0.94 } else { 1.0 };
+        let step = if is_uniform(map, x, z) { DETAIL } else { 1 };
+        for dz in (0..DETAIL).step_by(step) {
+            for dx in (0..DETAIL).step_by(step) {
+                let corner = (x * DETAIL + dx, z * DETAIL + dz);
+                add_ground(&mut mesh, relief, corner, step, shade);
+            }
+        }
+    }
+    mesh
+}
+
+/// Одинаковы ли клетка и все её соседи.
+fn is_uniform(map: &Map, x: usize, z: usize) -> bool {
+    let kind = |dx, dz| {
+        map.get(x as i32 + dx, z as i32 + dz)
+            .map_or(TileKind::Water, |tile| tile.kind)
+    };
+    let here = kind(0, 0);
+    // Пляж заходит в воду дальше чем на клетку, поэтому воду проверяем шире.
+    let radius = if here == TileKind::Water { 2 } else { 1 };
+    (-radius..=radius).all(|dz| (-radius..=radius).all(|dx| kind(dx, dz) == here))
+}
+
+/// Углы квадрата против часовой стрелки, если смотреть сверху.
+fn corners((x, z): (usize, usize), step: usize) -> [(usize, usize); 4] {
+    [(x, z), (x, z + step), (x + step, z + step), (x + step, z)]
+}
+
+/// Гладкий кусок земли: нормали общие с соседями.
+fn add_ground(
+    mesh: &mut MeshData,
+    relief: &Relief,
+    corner: (usize, usize),
+    step: usize,
+    shade: f32,
+) {
+    let corners = corners(corner, step);
+    let is_hidden = |&(x, z): &(usize, usize)| relief.height(x, z) < HIDDEN_DEPTH;
+    if corners.iter().all(is_hidden) {
+        return;
+    }
+    let first = mesh.vertices.len() as u32;
+    for (x, z) in corners {
+        mesh.vertices.push(Vertex {
+            position: relief.position(x, z).to_array(),
+            normal: relief.normal(x, z).to_array(),
+            color: (relief.color(x, z) * shade).extend(0.0).to_array(),
+        });
+    }
+    mesh.indices
+        .extend([0, 1, 2, 0, 2, 3].map(|index| first + index));
+}
+
+/// Клетка скалы: гранёная поверхность и камни у подножия.
+fn add_rock(mesh: &mut MeshData, relief: &Relief, x: usize, z: usize) {
+    for dz in 0..DETAIL {
+        for dx in 0..DETAIL {
+            let corners = corners((x * DETAIL + dx, z * DETAIL + dz), 1);
+            let [a, b, c, d] = corners.map(|(x, z)| relief.position(x, z));
+            let ground = corners.map(|(x, z)| relief.color(x, z));
+            let ground = Some(ground.iter().sum::<Vec3>() / 4.0);
+            // Режем квадрат по той диагонали, что короче: грани выходят
+            // крупнее и естественнее.
+            if a.distance_squared(c) < b.distance_squared(d) {
+                add_facet(mesh, relief, [a, b, c], ground);
+                add_facet(mesh, relief, [a, c, d], ground);
+            } else {
+                add_facet(mesh, relief, [a, b, d], ground);
+                add_facet(mesh, relief, [b, c, d], ground);
+            }
+        }
+    }
+
+    for number in 0..STONES_PER_TILE {
+        let chance = |salt| random(9, x, z, number * 10 + salt);
+        let steps = |value: f32| (value * DETAIL as f32) as usize;
+        let place = (x * DETAIL + steps(chance(0)), z * DETAIL + steps(chance(1)));
+        // Камень лежит только на ровном месте под стеной, то есть там, где
+        // скала ещё не поднялась. Наружу, на луг, камни не выкатываем:
+        // там могут построить дом.
+        let center = relief.position(place.0, place.1);
+        let is_foot = center.y > 0.2 && center.y < 0.36;
+        if is_foot && chance(2) < 0.7 {
+            let size = 0.05 + 0.13 * chance(3) * chance(4);
+            add_stone(mesh, relief, center, size, |salt| chance(5 + salt % 5));
+        }
+    }
+}
+
+/// Треугольник со своей нормалью и своим цветом. `ground`: см. `RockShape::color`.
+fn add_facet(mesh: &mut MeshData, relief: &Relief, points: [Vec3; 3], ground: Option<Vec3>) {
+    let [a, b, c] = points;
+    let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
+    let color = relief.rock_color((a + b + c) / 3.0, normal, ground);
+    let first = mesh.vertices.len() as u32;
+    for point in points {
+        mesh.vertices.push(Vertex {
+            position: point.to_array(),
+            normal: normal.to_array(),
+            color: color.extend(0.0).to_array(),
+        });
+    }
+    mesh.indices.extend([first, first + 1, first + 2]);
+}
+
+/// Угловатый камень: восьмигранник с неровными вершинами.
+fn add_stone(
+    mesh: &mut MeshData,
+    relief: &Relief,
+    center: Vec3,
+    size: f32,
+    chance: impl Fn(u32) -> f32,
+) {
+    let stretch = |salt| size * (0.75 + 0.7 * chance(salt));
+    // Вокруг камня по часовой, если смотреть сверху, плюс верх. Низ в земле.
+    let turn = chance(1) * std::f32::consts::TAU;
+    let ring: [Vec3; 5] = std::array::from_fn(|i| {
+        let angle = turn + i as f32 / 5.0 * std::f32::consts::TAU;
+        let radius = stretch(i as u32);
+        center + Vec3::new(angle.sin() * radius, size * 0.25, angle.cos() * radius)
+    });
+    let lean = Vec3::new(chance(2) - 0.5, 0.0, chance(3) - 0.5) * size;
+    let top = center + lean + Vec3::Y * stretch(4) * 1.1;
+    for i in 0..5 {
+        let (a, b) = (ring[i], ring[(i + 1) % 5]);
+        let down = Vec3::NEG_Y * size;
+        add_facet(mesh, relief, [a, b, top], None);
+        add_facet(mesh, relief, [a + down, b + down, b], None);
+        add_facet(mesh, relief, [a + down, b, a], None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::map::{MAP_LENGTH, generate};
+
+    /// Земля без щелей: у соседних клеток общие края совпадают, даже если
+    /// одна клетка подробная, а другая из одного квадрата.
+    #[test]
+    fn ground_has_no_cracks() {
+        let map = generate(1);
+        let relief = Relief::new(&map);
+        let is_plain = |x: usize, z: usize| {
+            let kind = map.get(x as i32, z as i32).unwrap().kind;
+            kind != TileKind::Rock && kind != TileKind::Water && is_uniform(&map, x, z)
+        };
+        let mut checked = 0;
+        for z in 1..MAP_SIZE - 1 {
+            for x in (1..MAP_SIZE - 1).filter(|&x| is_plain(x, z)) {
+                let corner = relief.height(x * DETAIL, z * DETAIL);
+                for i in 0..=DETAIL {
+                    for (dx, dz) in [(i, 0), (i, DETAIL), (0, i), (DETAIL, i)] {
+                        let height = relief.height(x * DETAIL + dx, z * DETAIL + dz);
+                        assert!((height - corner).abs() < 1e-3, "{x} {z}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000);
+    }
+
+    /// Все грани смотрят наружу, иначе в поверхности были бы дыры.
+    #[test]
+    fn surface_faces_out_and_stays_light() {
+        let map = generate(1);
+        let mesh = build_mesh(&map, &Relief::new(&map), 0..MAP_SIZE, 0..MAP_SIZE);
+        let (mut down, mut total) = (0, 0);
+        for triangle in mesh.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
+            let [pa, pb, pc] = [a, b, c].map(|vertex| Vec3::from(vertex.position));
+            let winding = (pb - pa).cross(pc - pa);
+            assert!(winding.dot(Vec3::from(a.normal)) >= 0.0);
+            assert!(pa.abs().max_element() <= MAP_LENGTH);
+            down += usize::from(winding.y < -1e-6);
+            total += 1;
+        }
+        // Нижние грани бывают только у наклонившихся камней.
+        assert!(down * 50 < total, "{down} из {total}");
+        assert!(total < 260_000, "{total}");
+    }
+
+    #[test]
+    fn only_nearby_chunks_change() {
+        assert_eq!(changed_chunks(&[(24, 24)]).len(), 1, "посередине куска");
+        assert_eq!(changed_chunks(&[(33, 24)]).len(), 2, "у границы");
+        assert_eq!(changed_chunks(&[(32, 32), (31, 31)]).len(), 4, "на углу");
+        assert_eq!(
+            changed_chunks(&[(0, 0)]).len(),
+            1,
+            "за краем карты кусков нет"
+        );
+    }
+}

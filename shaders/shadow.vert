@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Карта теней: сцена глазами солнца. Цвет не нужен, видеокарта сама запишет
+// глубину, то есть расстояние от солнца до ближайшей поверхности.
+
+#include "wind.glsl"
+
+layout(location = 0) in vec3 in_position;
+layout(location = 3) in mat4 in_model;
+layout(location = 9) in float in_flexibility;
+
+layout(push_constant) uniform Push {
+    mat4 sun_view_proj;
+    vec4 wind;
+} push;
+
+void main() {
+    vec3 position = (in_model * vec4(in_position, 1.0)).xyz;
+    position = apply_wind(position, in_model[3].xyz, in_flexibility, push.wind);
+    gl_Position = push.sun_view_proj * vec4(position, 1.0);
+    // Призрак тени не отбрасывает: уводим его за дальнюю границу.
+    if (in_flexibility < 0.0) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    }
+}

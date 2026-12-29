@@ -1,0 +1,39 @@
+# Строительство: сколько материала стоит постройка и сколько секунд её строить,
+# когда всё уже принесли. Любую можно построить из дерева (wood) и из камня
+# (stone), цена у каждого варианта своя.
+# С одной ели получается 4 бревна, с клетки скалы 3 камня (см. work.toml).
+#
+# Изменили файл? Нажмите F5 в игре, перезапускать её не нужно.
+# Удалили строку? Игра возьмёт для неё значение по умолчанию.
+
+# Какую часть материала возвращает снос готовой постройки, в процентах.
+# Отмена чертежа всегда возвращает всё.
+refund_percent = 50
+
+[wall]
+wood = { amount = 2, seconds = 3.0 }
+stone = { amount = 3, seconds = 6.0 }
+
+[door]
+wood = { amount = 3, seconds = 4.0 }
+stone = { amount = 4, seconds = 8.0 }
+
+[window]
+wood = { amount = 3, seconds = 4.0 }
+stone = { amount = 4, seconds = 8.0 }
+
+[floor]
+wood = { amount = 1, seconds = 1.0 }
+stone = { amount = 1, seconds = 2.0 }
+
+[torch]
+wood = { amount = 1, seconds = 1.5 }
+stone = { amount = 2, seconds = 3.0 }
+
+[bed]
+wood = { amount = 4, seconds = 5.0 }
+stone = { amount = 5, seconds = 8.0 }
+
+[hearth]
+wood = { amount = 4, seconds = 4.0 }
+stone = { amount = 6, seconds = 10.0 }

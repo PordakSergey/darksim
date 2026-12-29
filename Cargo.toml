@@ -1,0 +1,23 @@
+[package]
+name = "simrust"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ab_glyph = "0.2.33"
+anyhow = "1.0.105"
+ash = "0.38.0"
+ash-window = "0.13.0"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+env_logger = "0.11.13"
+fastnoise-lite = "1.1.1"
+glam = { version = "0.34.4", features = ["serde"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+gpu-allocator = { version = "0.28.0", default-features = false, features = ["std", "vulkan"] }
+kira = { version = "0.12.6", default-features = false, features = ["cpal"] }
+log = "0.4.35"
+raw-window-handle = "0.6.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+winit = "0.30.13"

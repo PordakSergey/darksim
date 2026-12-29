@@ -1,0 +1,103 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Фрагментный шейдер: выполняется для каждого пикселя треугольника и выдаёт цвет.
+
+#include "globals.glsl"
+#include "lighting.glsl"
+
+// Вид сверху: закрытые постройками клетки и скалы, которые велено выкопать.
+layout(set = 0, binding = 3) uniform sampler2D cover_map;
+
+#include "noise.glsl"
+#include "snow.glsl"
+
+layout(location = 0) in vec3 in_normal;
+layout(location = 1) in vec3 in_color;
+layout(location = 2) in float in_glow;
+layout(location = 3) in vec4 in_overlay;
+layout(location = 4) in float in_distance;
+layout(location = 5) in vec3 in_position;
+layout(location = 6) in float in_surface;
+
+// rgb: цвет (может быть ярче 1), a: насколько пиксель светится. По a строится ореол.
+layout(location = 0) out vec4 out_color;
+
+const float GLOW_STRENGTH = 2.2;
+// Окна ярче магии: они должны читаться и на освещённой стене.
+const float LAMP_STRENGTH = 3.2;
+
+// Зернистость земли, песка и камня: без неё крупные плоскости выглядят
+// мыльными. Слой мельче пикселя не добавляем, он бы мельтешил.
+float ground_grain() {
+    // Высота в сумме, чтобы на отвесных стенах узор не вытягивался в полосы.
+    vec2 point = in_position.xz + vec2(in_position.y * 1.7, -in_position.y * 1.3);
+    float footprint = max(length(dFdx(point)), length(dFdy(point)));
+    float grain = 0.0;
+    float strength = 0.20;
+    for (float scale = 2.7; scale < 60.0; scale *= 2.6) {
+        float visible = smoothstep(1.0, 0.35, footprint * scale);
+        grain += (noise(point * scale + scale) - 0.5) * strength * visible;
+        strength *= 0.95;
+    }
+    return 1.0 + grain;
+}
+
+// Помечена ли клетка скалы. Значение совпадает с MINE_MARK в src/world/scene.rs.
+bool is_marked_rock() {
+    ivec2 size = textureSize(cover_map, 0);
+    ivec2 tile = clamp(ivec2(floor(in_position.xz)) + size / 2, ivec2(0), size - 1);
+    return abs(texelFetch(cover_map, tile, 0).r * 255.0 - 100.0) < 1.0;
+}
+
+void main() {
+    // Под водой ничего не рисуем. Это важно для отражения: оттуда, где стоит
+    // зеркальная камера, видны подводные части берега.
+    if (in_position.y < -0.06) {
+        discard;
+    }
+    bool is_ghost = in_surface > 2.5 && in_surface < 3.5;
+    // Призрак рисуем через пиксель, как шахматную доску: сквозь него всё видно.
+    if (is_ghost && (int(gl_FragCoord.x) + int(gl_FragCoord.y)) % 2 == 0) {
+        discard;
+    }
+
+    vec3 normal = normalize(in_normal);
+    // Чем прямее свет падает на поверхность, тем она ярче (закон Ламберта).
+    float sun = max(dot(normal, globals.to_sun.xyz), 0.0);
+    if (sun > 0.0) {
+        sun *= sun_visibility(in_position, normal);
+    }
+    vec3 light = globals.ambient.rgb + globals.sun_color.rgb * sun + local_light(in_position, normal);
+
+    // Магия и огонь светятся всегда, окна (отрицательное значение) в темноте.
+    // Днём окно почти чёрное: внутри дома темнее, чем снаружи.
+    bool is_lamp = in_glow < 0.0;
+    float glow = is_lamp ? -in_glow * globals.ambient.a : in_glow;
+    if (is_ghost) {
+        glow = 0.0; // факел на чертеже ещё не горит
+    }
+    vec3 surface = is_lamp ? in_color * 0.06 : in_color;
+    if (in_surface > 0.5 && in_surface < 1.5) {
+        surface *= ground_grain();
+    }
+    // Земля, трава и всё, что стоит под открытым небом. Окна не засыпает.
+    if (in_surface > 0.5 && !is_ghost && in_glow == 0.0) {
+        // На земле держится на пологом, на хвое и на круче. Траву видно сквозь снег.
+        float steep = in_surface < 1.5 ? 0.52 : 0.25;
+        float strength = in_surface > 1.5 && in_surface < 2.5 ? 0.80 : 0.96;
+        vec3 up = in_surface > 1.5 && in_surface < 2.5 ? vec3(0.0, 1.0, 0.0) : normal;
+        surface = mix(surface, SNOW_COLOR, snow_cover(in_position, up, steep) * strength);
+    }
+    vec3 color = mix(surface * light, in_color * (is_lamp ? LAMP_STRENGTH : GLOW_STRENGTH), glow);
+    // Подмешиваем цвет выделения, но оставляем тени, чтобы была видна форма.
+    // Яркость ограничена: рядом с магией цвет не выгорает, а ночью не гаснет.
+    vec4 overlay = in_overlay;
+    if (in_surface > 0.5 && in_surface < 1.5 && is_marked_rock()) {
+        overlay = vec4(0.62, 0.26, 0.08, 0.36); // как у помеченных деревьев
+    }
+    color = mix(color, overlay.rgb * clamp(light, vec3(0.45), vec3(1.0)), overlay.a);
+
+    float fog = smoothstep(FOG_START, FOG_END, in_distance);
+    out_color = vec4(mix(color, globals.fog_color.rgb, fog), glow * (1.0 - fog));
+}

@@ -1,0 +1,495 @@
+//! Строительство и снос: что можно, что нельзя и как это показать заранее.
+
+use std::collections::BTreeSet;
+
+use glam::{Mat4, Vec3};
+
+use super::{
+    area::{Area, TilePos},
+    items::{Item, Pile},
+    map::{self, TILE_SIZE, TileKind, WATER_LEVEL},
+    scene::{Mark, MeshKind, Object, Scene},
+    structures::{Design, Structure, open_door},
+};
+
+/// Насколько подсветка клетки приподнята над землёй, чтобы не слиться с полом.
+const HIGHLIGHT_LIFT: f32 = 0.07;
+
+/// Задуманное игроком действие. Пока кнопка мыши не отпущена, это примерка.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Plan {
+    /// Построить: см. `Design::tiles`.
+    Build(Design, Area),
+    /// Снести всё в области.
+    Demolish(Area),
+    /// Пометить деревья на рубку или снять пометку.
+    Chop(Area),
+    /// Пометить скалы, чтобы их выкопали, или снять пометку.
+    Mine(Area),
+    /// Собирать ягоды с этих кустов или больше не собирать.
+    Gather(Area),
+    /// Сделать область складом или перестать.
+    Stock(Area),
+    /// Сделать область грядками или перестать.
+    Farm(Area),
+}
+
+/// Короткая запись для тестов.
+#[cfg(test)]
+impl Plan {
+    pub fn build(structure: Structure, area: Area) -> Self {
+        Self::Build(structure.into(), area)
+    }
+
+    pub fn walls(area: Area) -> Self {
+        Self::build(Structure::Wall, area)
+    }
+
+    pub fn floor(area: Area) -> Self {
+        Self::build(Structure::Floor, area)
+    }
+
+    /// Дверь, окно, факел или кровать в одной клетке.
+    pub fn single(structure: Structure, tile: TilePos) -> Self {
+        Self::build(structure, Area::between(tile, tile))
+    }
+
+    /// То же, но из камня.
+    pub fn in_stone(self) -> Self {
+        let Self::Build(design, area) = self else {
+            return self;
+        };
+        let material = super::Material::Stone;
+        Self::Build(Design { material, ..design }, area)
+    }
+}
+
+/// Что будет с клеткой, если выполнить план.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Build,
+    /// Здесь уже есть то, что нужно. Это не ошибка, клетку просто пропустим.
+    Skip,
+    Blocked,
+}
+
+impl Scene {
+    /// Выполняет план. Клетки, где строить нельзя, пропускает.
+    /// Постройки появляются чертежами. Возвращает, сколько клеток изменилось.
+    pub fn execute(&mut self, plan: Plan) -> usize {
+        match plan {
+            Plan::Build(design, area) => self.place(design, area),
+            Plan::Demolish(area) => area.tiles().filter(|&tile| self.demolish(tile)).count(),
+            Plan::Chop(area) => self.work.toggle_marks(area),
+            Plan::Mine(area) => self.toggle_rock_marks(area),
+            Plan::Gather(area) => self.bushes.toggle_marks(area),
+            Plan::Stock(area) => self.toggle_stock(area),
+            Plan::Farm(area) => self.toggle_fields(area),
+        }
+    }
+
+    /// Отменяет чертежи в клетке, а если их нет, сносит готовое. Чертёж
+    /// возвращает весь материал, готовое часть (см. `refund_percent`).
+    fn demolish(&mut self, tile: TilePos) -> bool {
+        if self.cancel_blueprints_at(tile) {
+            return true;
+        }
+        let Some(design) = self.structures.remove(tile) else {
+            return false;
+        };
+        let firewood = self.hearths.remove(tile);
+        self.drop_items(tile, Item::Logs, firewood);
+        self.drop_refund(tile, design);
+        self.structures_changed();
+        true
+    }
+
+    /// Кладёт рядом то, что осталось от разобранной постройки.
+    pub(super) fn drop_refund(&mut self, tile: TilePos, design: Design) {
+        let refund = self.config.construction.refund(design);
+        self.drop_items(tile, refund.item, refund.count);
+    }
+
+    /// Сколько и какого материала уйдёт на план. `None`, если это не стройка.
+    pub fn plan_cost(&self, plan: Plan) -> Option<Pile> {
+        let Plan::Build(design, area) = plan else {
+            return None;
+        };
+        let tiles = design.tiles(area);
+        let fits = |&&tile: &&TilePos| self.verdict(tile, design) == Verdict::Build;
+        let Pile { item, count } = self.config.construction.cost(design);
+        let count = count * tiles.iter().filter(fits).count() as u32;
+        Some(Pile { item, count })
+    }
+
+    /// Вызывать после любого изменения готовых построек.
+    pub(super) fn structures_changed(&mut self) {
+        self.structures.update_rooms();
+        self.has_structure_changes = true;
+    }
+
+    /// Изменилось ли что-то с прошлого вызова. По этому рендер понимает, что
+    /// пора обновить тени от стен и траву.
+    pub fn take_structure_changes(&mut self) -> bool {
+        std::mem::take(&mut self.has_structure_changes)
+    }
+
+    fn place(&mut self, design: Design, area: Area) -> usize {
+        let mut placed = 0;
+        for tile in design.tiles(area) {
+            if self.verdict(tile, design) == Verdict::Build {
+                self.add_blueprint(tile, design);
+                placed += 1;
+            }
+        }
+        placed
+    }
+
+    /// Можно ли поставить постройку в клетку.
+    fn verdict(&self, tile: TilePos, design: Design) -> Verdict {
+        if !self.is_buildable(tile) {
+            return Verdict::Blocked;
+        }
+        // Чертёж считается наравне с готовым: по нему уже решено, что здесь будет.
+        let standing = self.blueprints.standing_design(tile);
+        let standing = standing.or_else(|| self.structures.standing_design(tile));
+        let floor = self.blueprints.floor(tile);
+        let floor = floor.or_else(|| self.structures.floor(tile));
+        let has_barrier = standing.is_some_and(|old| old.structure.is_barrier());
+        if design.structure == Structure::Floor {
+            // Пол тянут через всю комнату вместе со стенами, это нормально.
+            let is_ready = has_barrier || floor == Some(design.material);
+            return if is_ready {
+                Verdict::Skip
+            } else {
+                Verdict::Build
+            };
+        }
+        match (design.structure, standing) {
+            (_, None) => Verdict::Build,
+            (_, Some(old)) if old == design => Verdict::Skip,
+            // То же самое, но из другого материала: переделают.
+            (new, Some(old)) if old.structure == new => Verdict::Build,
+            // Дверь и окно врезаются в стену и заменяют друг друга.
+            (Structure::Door | Structure::Window, _) if has_barrier => Verdict::Build,
+            // Остальное молча не заменяем: стена не должна уничтожать дверь.
+            _ => Verdict::Blocked,
+        }
+    }
+
+    /// Строим на траве, песке и там, где лес уже вырублен.
+    pub(super) fn is_buildable(&self, tile: TilePos) -> bool {
+        let ground = self.map.get(tile.0, tile.1);
+        ground.is_some_and(|ground| match ground.kind {
+            TileKind::Grass | TileKind::Sand | TileKind::Stone => true,
+            TileKind::Forest => !self.work.has_tree(tile),
+            TileKind::Rock | TileKind::Water => false,
+        })
+    }
+
+    pub(super) fn tile_height(&self, tile: TilePos) -> f32 {
+        self.map
+            .get(tile.0, tile.1)
+            .map_or(WATER_LEVEL, |tile| tile.height)
+    }
+
+    /// Все постройки. Выделено то, что собираются снести, и пол
+    /// выбранной комнаты.
+    pub(super) fn structure_objects(&self) -> Vec<(Object, Mark)> {
+        let mut objects = Vec::new();
+        let selected_room = self.selected_room();
+        let in_selected_room = |tile| selected_room.is_some_and(|room| room.tiles.contains(&tile));
+        let replaced = self.replaced_by_plan();
+        for (tile, design) in self.structures.iter() {
+            let is_floor = design.structure == Structure::Floor;
+            // Вместо старого показываем примерку нового, вдвоём они рябят.
+            if replaced.contains(&(tile, is_floor)) {
+                continue;
+            }
+            let mark = match self.plan {
+                Some(Plan::Demolish(area)) if area.contains(tile) => Mark::Forbidden,
+                _ if is_floor && in_selected_room(tile) => Mark::Selected,
+                _ => Mark::None,
+            };
+            let ground = self.tile_height(tile);
+            let mut parts = self.structures.objects(tile, design, ground);
+            if design.structure == Structure::Door {
+                open_door(&mut parts, self.door_opening(tile));
+            }
+            if design.structure == Structure::Hearth && self.is_burning(tile) {
+                let mesh = MeshKind::HearthFire;
+                parts.push(Object { mesh, ..parts[0] });
+            }
+            objects.extend(parts.into_iter().map(|part| (part, mark)));
+        }
+        objects
+    }
+
+    /// Что показать, пока игрок примеряется. Мешающие клетки отмечены отдельно,
+    /// чтобы было видно, в чём дело.
+    pub(super) fn plan_objects(&self) -> Vec<(Object, Mark)> {
+        match self.plan {
+            None => Vec::new(),
+            // Деревья и кусты выделяются сами, а здесь видно область.
+            Some(Plan::Chop(area) | Plan::Gather(area)) => area
+                .outline()
+                .filter(|&tile| self.walk_cost(tile, tile).is_some())
+                .map(|tile| (self.tile_highlight(tile), Mark::Work))
+                .collect(),
+            // Скалы красит шейдер, прямо по неровной поверхности (`cover_mask`).
+            Some(Plan::Mine(_)) => Vec::new(),
+            Some(plan @ (Plan::Stock(area) | Plan::Farm(area))) => {
+                let is_stock = matches!(plan, Plan::Stock(_));
+                let changes = if is_stock {
+                    self.stock_changes(area)
+                } else {
+                    self.field_changes(area)
+                };
+                let changes = changes.into_iter();
+                let mark = |tile| {
+                    let is_zone = if is_stock {
+                        self.stockpile().contains(tile)
+                    } else {
+                        self.fields().get(tile).is_some()
+                    };
+                    if is_zone {
+                        Mark::Forbidden
+                    } else {
+                        Mark::Allowed
+                    }
+                };
+                changes
+                    .map(|tile| (self.tile_highlight(tile), mark(tile)))
+                    .collect()
+            }
+            Some(Plan::Build(design, area)) => self.structure_preview(design, area),
+            Some(Plan::Demolish(area)) => area
+                .tiles()
+                .map(|tile| (self.tile_highlight(tile), Mark::Forbidden))
+                .collect(),
+        }
+    }
+
+    /// Что исчезнет, если построить примеряемое: клетка и пол ли это.
+    fn replaced_by_plan(&self) -> BTreeSet<(TilePos, bool)> {
+        let Some(Plan::Build(design, area)) = self.plan else {
+            return BTreeSet::new();
+        };
+        let is_floor = design.structure == Structure::Floor;
+        let tiles = design.tiles(area).into_iter();
+        tiles
+            .filter(|&tile| self.verdict(tile, design) == Verdict::Build)
+            .map(|tile| (tile, is_floor))
+            .collect()
+    }
+
+    fn structure_preview(&self, design: Design, area: Area) -> Vec<(Object, Mark)> {
+        let tiles = design.tiles(area);
+        let planned: Vec<TilePos> = tiles
+            .iter()
+            .copied()
+            .filter(|&tile| self.verdict(tile, design) == Verdict::Build)
+            .collect();
+        // Стены из плана стыкуются и друг с другом, и с уже построенными.
+        let is_wall = |tile| {
+            let is_drawn = self.blueprints.standing(tile);
+            (design.structure == Structure::Wall && planned.contains(&tile))
+                || is_drawn.is_some_and(Structure::is_barrier)
+        };
+        let mut objects = Vec::new();
+        for &tile in &tiles {
+            match self.verdict(tile, design) {
+                Verdict::Skip => {}
+                Verdict::Blocked => objects.push((self.tile_highlight(tile), Mark::Forbidden)),
+                Verdict::Build => {
+                    objects.push((self.tile_highlight(tile), Mark::Allowed));
+                    let ground = self.tile_height(tile);
+                    let parts = self
+                        .structures
+                        .planned_objects(tile, design, ground, is_wall);
+                    objects.extend(parts.into_iter().map(|part| (part, Mark::Allowed)));
+                }
+            }
+        }
+        objects
+    }
+
+    /// Клетки выбранной комнаты, где нет пола. Сам пол выделяется вместе
+    /// с постройками.
+    pub(super) fn room_objects(&self) -> Vec<(Object, Mark)> {
+        self.selected_room().map_or_else(Vec::new, |room| {
+            room.tiles
+                .iter()
+                .filter(|&&tile| !self.structures.has_floor(tile))
+                .map(|&tile| (self.tile_highlight(tile), Mark::Selected))
+                .collect()
+        })
+    }
+
+    /// Цветной квадрат поверх клетки.
+    pub(super) fn tile_highlight(&self, tile: TilePos) -> Object {
+        let center = map::tile_center(tile.0, tile.1);
+        // Скала неровная, над ней подсветку поднимаем выше, чтобы не утонула.
+        let is_rock = self
+            .map
+            .get(tile.0, tile.1)
+            .is_some_and(|tile| tile.kind == TileKind::Rock);
+        let lift = if is_rock { 0.6 } else { HIGHLIGHT_LIFT };
+        let height = self.tile_height(tile) + lift;
+        Object {
+            mesh: MeshKind::Plane,
+            transform: Mat4::from_translation(center.with_y(height))
+                * Mat4::from_scale(Vec3::new(TILE_SIZE, 1.0, TILE_SIZE)),
+            // Тёмный, чтобы цвет подсветки не выбеливался.
+            color: Vec3::splat(0.08),
+            selectable: false,
+            lit: false,
+        }
+    }
+}
+
+/// Луг в морозный полдень посреди зимы: для тестов о холоде.
+#[cfg(test)]
+pub fn winter_meadow() -> Scene {
+    use super::{
+        map::{Map, Tile},
+        time::DayTime,
+    };
+
+    let tile = Tile {
+        kind: TileKind::Grass,
+        height: 0.3,
+    };
+    let mut scene = Scene::empty(Map::from_fn(|_, _| tile));
+    let mut config = crate::config::Config::default();
+    config.seasons.start_season = super::Season::Winter;
+    scene.config = config.into();
+    scene.time = DayTime::new(12.0);
+    scene
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::map::{Map, Tile};
+
+    /// Слева от x = 64 вода, дальше трава, а начиная с x = 90 скала.
+    fn scene() -> Scene {
+        Scene::empty(Map::from_fn(|x, _| {
+            let (kind, height) = match x {
+                0..64 => (TileKind::Water, WATER_LEVEL),
+                64..90 => (TileKind::Grass, 0.3),
+                _ => (TileKind::Rock, 1.3),
+            };
+            Tile { kind, height }
+        }))
+    }
+
+    /// Комната 5×4 снаружи, 3×2 внутри, с дверью в верхней стене.
+    fn room() -> (Scene, Area) {
+        let mut scene = scene();
+        let area = Area::between((70, 50), (74, 53));
+        assert_eq!(scene.build_now(Plan::walls(area)), 14);
+        assert_eq!(scene.build_now(Plan::single(Structure::Door, (72, 50))), 1);
+        (scene, area)
+    }
+
+    #[test]
+    fn walls_with_a_door_make_a_room() {
+        let (scene, _) = room();
+        let room = scene.structures.room_at((72, 51)).expect("комната");
+        assert_eq!((room.tiles.len(), room.doors), (6, 1));
+        assert!(scene.structures.room_at((80, 51)).is_none());
+    }
+
+    #[test]
+    fn walls_skip_bad_tiles_and_spare_doors() {
+        let (mut scene, area) = room();
+        assert_eq!(scene.build_now(Plan::walls(area)), 0, "всё уже стоит");
+        assert_eq!(scene.structures.standing((72, 50)), Some(Structure::Door));
+        // Линия с воды на сушу: строится только часть на траве.
+        let line = Area::between((60, 60), (66, 60));
+        assert_eq!(scene.build_now(Plan::walls(line)), 3);
+        for bad in [(10, 10), (95, 10), (-3, 4)] {
+            assert_eq!(
+                scene.build_now(Plan::single(Structure::Torch, bad)),
+                0,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn window_keeps_the_room_closed() {
+        let (mut scene, _) = room();
+        assert_eq!(
+            scene.build_now(Plan::single(Structure::Window, (70, 51))),
+            1
+        );
+        assert!(scene.structures.room_at((72, 51)).is_some());
+    }
+
+    #[test]
+    fn torch_stands_on_the_floor_but_not_in_the_wall() {
+        let (mut scene, area) = room();
+        assert_eq!(
+            scene.build_now(Plan::single(Structure::Torch, (70, 50))),
+            0,
+            "стена"
+        );
+        assert_eq!(scene.build_now(Plan::single(Structure::Torch, (71, 51))), 1);
+        assert_eq!(scene.build_now(Plan::floor(area)), 6, "и под факелом");
+        assert_eq!(
+            scene.build_now(Plan::single(Structure::Door, (71, 51))),
+            0,
+            "занято факелом"
+        );
+        assert_eq!(scene.lights().count(), 1);
+        assert_eq!(scene.structures.room_at((72, 51)).unwrap().torches, 1);
+    }
+
+    #[test]
+    fn broken_wall_opens_the_room() {
+        let (mut scene, area) = room();
+        let tile = (70, 51);
+        assert_eq!(scene.execute(Plan::Demolish(Area::between(tile, tile))), 1);
+        assert!(scene.structures.room_at((72, 51)).is_none());
+        assert_eq!(scene.execute(Plan::Demolish(area)), 13);
+        assert_eq!(scene.structures.iter().count(), 0);
+    }
+
+    #[test]
+    fn preview_marks_bad_tiles_and_joins_walls() {
+        let mut scene = scene();
+        scene.plan = Some(Plan::walls(Area::between((63, 60), (65, 60))));
+        let objects = scene.plan_objects();
+        let count = |mesh| objects.iter().filter(|(o, _)| o.mesh == mesh).count();
+        assert_eq!(count(MeshKind::Plane), 3);
+        assert_eq!(count(MeshKind::WallPost), 2);
+        assert_eq!(count(MeshKind::WallArm), 2);
+        let bad = objects.iter().filter(|(_, m)| *m == Mark::Forbidden);
+        assert_eq!(bad.count(), 1);
+    }
+
+    /// Пока примеряем каменную стену поверх деревянной, видно только новую.
+    #[test]
+    fn preview_hides_what_it_replaces() {
+        let grass = |_, _| Tile {
+            kind: TileKind::Grass,
+            height: 0.3,
+        };
+        let mut scene = Scene::empty(Map::from_fn(grass));
+        let wall = Plan::walls(Area::between((70, 70), (72, 70)));
+        scene.build_now(wall);
+        let count = |scene: &Scene, mesh| {
+            let visible = scene.visible();
+            visible.iter().filter(|(part, _)| part.mesh == mesh).count()
+        };
+        scene.set_plan(Some(wall.in_stone()));
+        assert_eq!(count(&scene, MeshKind::WallPost), 0);
+        assert_eq!(count(&scene, MeshKind::StoneWallPost), 3);
+        // То же самое из того же материала ничего не меняет.
+        scene.set_plan(Some(wall));
+        assert_eq!(count(&scene, MeshKind::WallPost), 3);
+    }
+}

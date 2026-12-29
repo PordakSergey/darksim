@@ -1,0 +1,994 @@
+//! Приложение: связывает окно, ввод, камеру, сцену и рендер.
+//!
+//! winit сам крутит главный цикл и вызывает методы `ApplicationHandler`,
+//! когда что-то происходит.
+
+mod build_tool;
+mod debug_info;
+mod input;
+mod menu;
+mod roster;
+mod settings;
+mod settler_info;
+mod thing_info;
+mod toolbar;
+
+use std::{sync::Arc, time::Instant};
+
+use anyhow::Result;
+use glam::{Vec2, Vec3};
+use winit::{
+    application::ApplicationHandler,
+    dpi::LogicalSize,
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{CursorGrabMode, Fullscreen, Window, WindowId},
+};
+
+use self::{
+    build_tool::{BuildTool, Tool},
+    debug_info::{DebugInfo, FrameTimes},
+    input::Input,
+    menu::{Menu, Outcome},
+    settings::Settings,
+    thing_info::{date_text, degrees, material_name, moment_text},
+    toolbar::{Category, Press, Toolbar, View, capitalized},
+};
+use crate::{
+    audio::{Audio, Effect, Volume},
+    config::Config,
+    render::Renderer,
+    save::{Moment, Saves, Slot, World},
+    ui::{Anchor, Look, Panel, Rect, Ui, Widget},
+    world::{Activity, Camera, Item, Ray, Scene, Settler},
+};
+
+/// Если кадр длился дольше (например, окно таскали мышью), считаем, что прошло
+/// столько. Иначе камера прыгнула бы далеко вперёд.
+const MAX_FRAME_TIME: f32 = 0.1;
+const FIRST_SEED: i32 = 1;
+/// Через сколько секунд игры пора сохраняться самим.
+const AUTOSAVE_PERIOD: f32 = 180.0;
+/// Сколько секунд висит сообщение вверху экрана.
+const NOTICE_TIME: f32 = 6.0;
+/// На сколько пикселей нужно сдвинуть мышь с зажатой правой кнопкой, чтобы это
+/// был поворот камеры, а не щелчок. Рука при щелчке всегда немного дрожит.
+const DRAG_THRESHOLD: f32 = 6.0;
+
+/// Всё, что появляется вместе с окном.
+struct Running {
+    window: Arc<Window>,
+    renderer: Renderer,
+    last_frame: Instant,
+    /// Раньше этого момента новый кадр не начинаем (см. `Settings::fps_limit`).
+    next_frame: Instant,
+}
+
+pub struct App {
+    /// `None`, пока система не разрешила создать окно.
+    running: Option<Running>,
+    /// Номер карты: по нему она создаётся.
+    seed: i32,
+    scene: Scene,
+    camera: Camera,
+    input: Input,
+    /// Кнопки внизу экрана.
+    toolbar: Toolbar,
+    /// `Some`, когда выбран инструмент на панели.
+    build_tool: Option<BuildTool>,
+    settings: Settings,
+    /// `Some`, пока открыто меню. Игра в это время на паузе.
+    menu: Option<Menu>,
+    frame_times: FrameTimes,
+    /// `Some`, пока зажата правая кнопка: насколько мышь ушла от места нажатия.
+    right_button: Option<Vec2>,
+    /// Мышь вращает камеру. Начинается, когда зажатую правую кнопку сдвинули,
+    /// а нажатие без движения это приказ поселенцу.
+    rotating: bool,
+    /// Последний приказ невыполним: туда не дойти.
+    order_refused: bool,
+    /// Сообщение вверху экрана: строки и когда появилось.
+    notice: Option<(Vec<String>, Instant)>,
+    audio: Audio,
+    saves: Saves,
+    /// Сколько секунд прошло с последнего автосохранения.
+    since_autosave: f32,
+    /// Методы winit не возвращают ошибок, поэтому запоминаем её здесь.
+    result: Result<()>,
+}
+
+impl App {
+    pub fn new() -> Self {
+        let (config, mut problems) = Config::load();
+        let config = Arc::new(config);
+        let mut saves = Saves::new();
+        let world = continue_game(&mut saves, &config, &mut problems);
+        let is_continued = world.is_some();
+        let World {
+            seed,
+            scene,
+            camera,
+        } = world.unwrap_or_else(|| new_world(FIRST_SEED, config));
+        if is_continued {
+            problems.push(format!("Продолжаем: {}", moment_text(Moment::of(&scene))));
+        }
+        let settings = Settings::load();
+        let audio = Audio::new(volume(&settings));
+        let mut app = Self {
+            running: None,
+            seed,
+            scene,
+            camera,
+            input: Input::default(),
+            toolbar: Toolbar::default(),
+            build_tool: None,
+            settings,
+            menu: None,
+            frame_times: FrameTimes::default(),
+            right_button: None,
+            rotating: false,
+            order_refused: false,
+            notice: None,
+            audio,
+            saves,
+            since_autosave: 0.0,
+            result: Ok(()),
+        };
+        if !problems.is_empty() {
+            app.show_notice(problems);
+        }
+        app
+    }
+
+    pub fn into_result(self) -> Result<()> {
+        self.result
+    }
+
+    fn start(event_loop: &ActiveEventLoop, scene: &Scene, settings: &Settings) -> Result<Running> {
+        let attributes = Window::default_attributes()
+            .with_title("simrust")
+            .with_inner_size(LogicalSize::new(1280, 720));
+        let window = Arc::new(event_loop.create_window(attributes)?);
+        let mut renderer = Renderer::new(window.clone(), settings.vsync)?;
+        renderer.set_map(&scene.map)?;
+        renderer.set_structures(scene)?;
+        Ok(Running {
+            window,
+            renderer,
+            last_frame: Instant::now(),
+            next_frame: Instant::now(),
+        })
+    }
+
+    /// Один кадр: обновить камеру и нарисовать сцену.
+    fn frame(&mut self) -> Result<()> {
+        let Some(running) = &mut self.running else {
+            return Ok(());
+        };
+
+        let now = Instant::now();
+        let elapsed = now - running.last_frame;
+        self.frame_times.add_frame(elapsed);
+        let dt = elapsed.as_secs_f32().min(MAX_FRAME_TIME);
+        running.last_frame = now;
+
+        let mouse = self.input.take_mouse_delta() * self.settings.mouse_sensitivity;
+        let scroll = self.input.take_scroll();
+        if self.menu.is_none() {
+            self.update_world(mouse, scroll, dt);
+        }
+        let sounds = self.scene.take_sounds();
+        let is_paused = self.menu.is_some();
+        self.audio
+            .update(&self.scene, sounds, &self.camera, is_paused, dt);
+        if self.since_autosave > AUTOSAVE_PERIOD {
+            self.save(Slot::Auto);
+        }
+        if let Some(result) = self.saves.take_result() {
+            self.report_save(result);
+        }
+        self.update_plan();
+
+        let mut panels = Vec::new();
+        let mut widgets = self.button_widgets();
+        widgets.extend(self.notice_widgets());
+        if self.settings.debug_panel {
+            panels.push(Panel::plain(&self.debug_text()));
+        }
+        let mut stock = Panel::plain(&format!("{}\n{}", self.date_text(), self.stock_text()));
+        stock.anchor = Anchor::TopRight;
+        panels.push(stock);
+        if let Some(settler) = self.scene.selected_settler() {
+            panels.push(settler_info::panel(settler, &self.scene.config));
+        }
+        panels.extend(thing_info::panel(&self.scene));
+        if let Some(menu) = &self.menu {
+            panels.push(menu.panel(&self.settings));
+        }
+        let ui = Ui { widgets, panels };
+        if let Some(running) = &mut self.running {
+            let dug = self.scene.take_map_changes();
+            if !dug.is_empty() {
+                running.renderer.update_map(&self.scene.map, &dug)?;
+            }
+            // Оба вопроса задаём всегда: ответ сбрасывает отметку.
+            let is_cover_changed = self.scene.take_cover_changes();
+            if self.scene.take_structure_changes() {
+                running.renderer.set_structures(&self.scene)?;
+            } else if is_cover_changed {
+                running.renderer.set_cover(&self.scene)?;
+            }
+            running
+                .renderer
+                .draw_frame(&self.scene, &self.camera, &ui)?;
+            let busy = now.elapsed().saturating_sub(running.renderer.waiting());
+            self.frame_times.add_busy(busy);
+        }
+        Ok(())
+    }
+
+    /// Всё, что движется в мире. На паузе не вызывается.
+    fn update_world(&mut self, mouse: Vec2, scroll: f32, dt: f32) {
+        self.camera.rotate(mouse);
+        self.camera.zoom(scroll);
+        let direction = Vec2::new(
+            self.input.axis(KeyCode::KeyD, KeyCode::KeyA),
+            self.input.axis(KeyCode::KeyW, KeyCode::KeyS),
+        );
+        self.camera.pan(direction, dt);
+
+        let time_speed = if self.input.is_pressed(KeyCode::KeyT) {
+            self.scene.config.time.fast_speed
+        } else {
+            1.0
+        };
+        let day_seconds = self.scene.config.time.day_seconds;
+        self.scene.time.advance(dt * time_speed, day_seconds);
+        self.scene.wind.advance(dt);
+        self.since_autosave += dt;
+        let state = |scene: &Scene| {
+            let activity = scene.selected_settler().map(Settler::activity);
+            (scene.selection, activity)
+        };
+        let before = state(&self.scene);
+        self.scene.update_settlers(dt * time_speed);
+        if state(&self.scene) != before {
+            self.update_title();
+        }
+    }
+
+    fn debug_text(&self) -> String {
+        let Some(running) = &self.running else {
+            return String::new();
+        };
+        let tile = self.cursor_ray().and_then(|ray| self.scene.tile_under(ray));
+        DebugInfo {
+            times: &self.frame_times,
+            stats: running.renderer.stats(),
+            scene: &self.scene,
+            camera: &self.camera,
+            seed: self.seed,
+            tile,
+        }
+        .text()
+    }
+
+    /// Начинает заново на следующей карте. Прежний мир можно вернуть из меню.
+    fn next_map(&mut self) -> Result<()> {
+        let kept = self.save(Slot::Previous);
+        let seed = self.seed.wrapping_add(1);
+        log::info!("Карта: seed {seed}");
+        self.enter(new_world(seed, self.scene.config.clone()))?;
+        if kept {
+            self.show_notice(vec![
+                "Новый мир. Прежний можно вернуть: Esc, «Вернуть прежний мир»".to_owned(),
+            ]);
+        }
+        Ok(())
+    }
+
+    /// Переходит в другой мир.
+    fn enter(&mut self, world: World) -> Result<()> {
+        self.seed = world.seed;
+        self.scene = world.scene;
+        self.camera = world.camera;
+        self.since_autosave = 0.0;
+        self.select_tool(None);
+        if let Some(running) = &mut self.running {
+            running.renderer.set_map(&self.scene.map)?;
+            running.renderer.set_structures(&self.scene)?;
+        }
+        Ok(())
+    }
+
+    /// Сохраняет мир. Возвращает `false` и показывает почему, если не вышло.
+    fn save(&mut self, slot: Slot) -> bool {
+        let started = Instant::now();
+        let result = self.saves.write(slot, self.seed, &self.scene, &self.camera);
+        log::debug!("Сохранение {slot:?}: {:.1?}", started.elapsed());
+        if slot == Slot::Auto {
+            self.since_autosave = 0.0;
+        }
+        self.report_save(result)
+    }
+
+    fn save_by_hand(&mut self) {
+        if self.save(Slot::Manual) {
+            self.show_notice(vec![format!("Сохранено: {}", date_text(self.scene.date()))]);
+        }
+    }
+
+    fn report_save(&mut self, result: Result<()>) -> bool {
+        if let Err(error) = &result {
+            log::error!("Не сохранилось: {error:#}");
+            self.show_notice(vec![format!("Не сохранилось: {error:#}")]);
+        }
+        result.is_ok()
+    }
+
+    fn load(&mut self, slot: Slot) -> Result<()> {
+        let world = match self.saves.read(slot, self.scene.config.clone()) {
+            Ok(Some(world)) => world,
+            Ok(None) => {
+                self.show_notice(vec!["Такого сохранения нет".to_owned()]);
+                return Ok(());
+            }
+            Err(error) => {
+                log::error!("Не загрузилось: {error:#}");
+                self.show_notice(vec!["Сохранение испорчено или от другой версии".to_owned()]);
+                return Ok(());
+            }
+        };
+        // Чтобы случайная загрузка ничего не стоила, нынешний мир тоже оставляем.
+        self.save(Slot::Previous);
+        self.enter(world)?;
+        self.show_notice(vec![format!(
+            "Загружено: {}",
+            moment_text(Moment::of(&self.scene))
+        )]);
+        Ok(())
+    }
+
+    /// Включает и выключает вращение камеры мышью: курсор прячется и не покидает окно.
+    fn set_rotating(&mut self, rotating: bool) {
+        self.rotating = rotating;
+        let Some(running) = &self.running else { return };
+        let window = &running.window;
+
+        window.set_cursor_visible(!rotating);
+        let grabbed = if rotating {
+            // Не каждая система умеет Locked, запасной вариант: Confined.
+            window
+                .set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
+        } else {
+            window.set_cursor_grab(CursorGrabMode::None)
+        };
+        if let Err(error) = grabbed {
+            log::warn!("Не удалось изменить захват курсора: {error}");
+        }
+    }
+
+    /// Размер буквы и окна в пикселях: от них зависит раскладка интерфейса.
+    fn ui_metrics(&self) -> Option<(Vec2, Vec2)> {
+        let running = self.running.as_ref()?;
+        let size = running.window.inner_size();
+        let screen = Vec2::new(size.width as f32, size.height as f32);
+        Some((running.renderer.text_cell(), screen))
+    }
+
+    fn button_widgets(&self) -> Vec<Widget> {
+        let Some((cell, screen)) = self.ui_metrics() else {
+            return Vec::new();
+        };
+        let active = self.build_tool.as_ref().map(|tool| tool.tool);
+        // Пока открыто меню, панель под ним не отзывается на мышь.
+        let cursor = self.input.cursor.filter(|_| self.menu.is_none());
+        let mut widgets = self.toolbar.widgets(&View {
+            active,
+            cursor,
+            note: self.cost_note(),
+            costs: &self.scene.config.construction,
+            cell,
+            screen,
+        });
+        widgets.extend(roster::widgets(&self.scene, cursor, cell, screen));
+        widgets
+    }
+
+    /// Наводит камеру на только что выбранного поселенца.
+    fn show_settler(&mut self, place: Option<Vec3>) {
+        if let Some(place) = place {
+            self.camera.look_at(place);
+            self.order_refused = false;
+            self.update_title();
+        }
+    }
+
+    fn show_notice(&mut self, lines: Vec<String>) {
+        self.notice = Some((lines, Instant::now()));
+    }
+
+    /// Строки сообщения одна под другой, вверху посередине.
+    fn notice_widgets(&self) -> Vec<Widget> {
+        let (Some((lines, since)), Some((cell, screen))) = (&self.notice, self.ui_metrics()) else {
+            return Vec::new();
+        };
+        if since.elapsed().as_secs_f32() > NOTICE_TIME {
+            return Vec::new();
+        }
+        let line = |(row, text): (usize, &String)| {
+            let size = (Vec2::new(text.chars().count() as f32 + 2.0, 1.4) * cell).round();
+            let top = cell.y + row as f32 * size.y;
+            Widget {
+                rect: Rect {
+                    min: Vec2::new(((screen.x - size.x) / 2.0).max(0.0), top).round(),
+                    size,
+                },
+                hotkey: String::new(),
+                text: text.clone(),
+                look: Look::Label,
+            }
+        };
+        lines.iter().enumerate().map(line).collect()
+    }
+
+    /// Перечитывает папку `config/`, не прерывая игру.
+    fn reload_config(&mut self) {
+        let (config, problems) = Config::load();
+        self.scene.config = Arc::new(config);
+        let mut lines = problems;
+        if lines.is_empty() {
+            lines.push("Баланс перечитан из папки config".to_owned());
+        }
+        self.show_notice(lines);
+    }
+
+    /// Какой сегодня день и сколько градусов на улице.
+    fn date_text(&self) -> String {
+        let date = date_text(self.scene.date());
+        let temperature = degrees(self.scene.outdoor_temperature());
+        let days = self.scene.config.seasons.season_days;
+        format!("{date} из {days}, {temperature}")
+    }
+
+    /// Сколько чего лежит на карте и сколько ещё нужно строителям.
+    fn stock_text(&self) -> String {
+        let lines = Item::ALL.map(|item| {
+            let (count, missing) = (self.scene.piles().count(item), self.scene.missing(item));
+            let mut line = format!("{:<9} {count}", capitalized(material_name(item)));
+            if missing > 0 {
+                line += &format!(", нужно {missing}");
+            }
+            line
+        });
+        lines.join("\n")
+    }
+
+    /// Сколько материала уйдёт на то, что сейчас протягивают.
+    fn cost_note(&self) -> Option<String> {
+        let cost = self.scene.plan_cost(self.scene.plan?)?;
+        let stock = self.scene.piles().count(cost.item);
+        let name = capitalized(material_name(cost.item));
+        (cost.count > 0).then(|| format!("{name}: нужно {}, есть {stock}", cost.count))
+    }
+
+    /// Курсор над кнопками, а не над миром.
+    fn is_cursor_on_ui(&self) -> bool {
+        let (Some(cursor), Some((cell, screen))) = (self.input.cursor, self.ui_metrics()) else {
+            return false;
+        };
+        self.toolbar.covers(cursor, cell, screen)
+            || roster::press_at(&self.scene, cursor, cell, screen).is_some()
+    }
+
+    fn press_ui(&mut self) {
+        let (Some(cursor), Some((cell, screen))) = (self.input.cursor, self.ui_metrics()) else {
+            return;
+        };
+        if let Some(id) = roster::press_at(&self.scene, cursor, cell, screen) {
+            self.select_tool(None);
+            let place = self.scene.select_settler(id);
+            self.show_settler(place);
+            return;
+        }
+        match self.toolbar.press_at(cursor, cell, screen) {
+            Some(Press::Category(category)) => self.toggle_category(category),
+            Some(Press::Material(material)) => self.toolbar.material = material,
+            // Повторное нажатие на выбранный инструмент убирает его.
+            Some(Press::Tool(tool)) => {
+                let is_active = self.build_tool.as_ref().is_some_and(|t| t.tool == tool);
+                self.select_tool((!is_active).then_some(tool));
+            }
+            None => {}
+        }
+    }
+
+    fn toggle_category(&mut self, category: Category) {
+        self.toolbar.toggle(category);
+        if self.build_tool.is_some() {
+            self.select_tool(None);
+        }
+    }
+
+    /// Луч из камеры через курсор.
+    fn cursor_ray(&self) -> Option<Ray> {
+        let cursor = self.input.cursor?;
+        let size = self.running.as_ref()?.window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return None;
+        }
+        let size = Vec2::new(size.width as f32, size.height as f32);
+        // Из пикселей (y вниз) в координаты экрана от -1 до 1 (y вверх).
+        let screen = (cursor / size * 2.0 - 1.0) * Vec2::new(1.0, -1.0);
+        Some(self.camera.ray(screen, size.x / size.y))
+    }
+
+    /// Примеряет постройку под курсором.
+    fn update_plan(&mut self) {
+        let on_toolbar = self.is_cursor_on_ui();
+        let plan = self.build_tool.as_ref().and_then(|tool| {
+            // Над кнопками ничего не примеряем, если только уже не тянем.
+            if on_toolbar && !tool.is_dragging() {
+                return None;
+            }
+            let tile = self.scene.tile_under(self.cursor_ray()?)?;
+            Some(tool.plan(tile, self.toolbar.material))
+        });
+        self.scene.set_plan(plan);
+    }
+
+    /// Левая кнопка нажата: начинает протягивать постройку или, вне режима
+    /// строительства, выбирает поселенца, объект либо комнату.
+    fn left_pressed(&mut self) {
+        if self.is_cursor_on_ui() {
+            self.audio.play(Effect::Click);
+            self.press_ui();
+            return;
+        }
+        let Some(ray) = self.cursor_ray() else { return };
+        if let Some(tool) = &mut self.build_tool {
+            if let Some(tile) = self.scene.tile_under(ray) {
+                tool.start_drag(tile);
+            }
+            return;
+        }
+        self.scene.selection = self.scene.pick(ray);
+        self.order_refused = false;
+        log::debug!("Выбрано: {:?}", self.scene.selection);
+        self.update_title();
+    }
+
+    /// Левая кнопка отпущена: строит то, что протянули.
+    fn left_released(&mut self) -> Result<()> {
+        // Курсор мог сдвинуться после прошлого кадра.
+        self.update_plan();
+        let dragged = self.build_tool.as_mut().is_some_and(BuildTool::stop_drag);
+        if let (true, Some(plan)) = (dragged, self.scene.plan) {
+            let changed = self.scene.execute(plan);
+            log::debug!("{plan:?}: изменено {changed}");
+            self.audio.play(if changed > 0 {
+                Effect::Accept
+            } else {
+                Effect::Refuse
+            });
+        }
+        Ok(())
+    }
+
+    /// Правая кнопка отпущена. Если камеру не вращали, это щелчок: отменяет
+    /// строительство или отправляет выбранного поселенца к курсору
+    /// (или рубить дерево под ним).
+    fn right_released(&mut self) {
+        let pressed = self.right_button.take().is_some();
+        if self.rotating {
+            self.set_rotating(false);
+        } else if pressed && self.build_tool.is_some() {
+            self.select_tool(None);
+        } else if pressed
+            && !self.is_cursor_on_ui()
+            && let Some(ray) = self.cursor_ray()
+            && let Some(accepted) = self.scene.order_at(ray)
+        {
+            log::debug!("Приказ: {accepted}");
+            self.audio.play(if accepted {
+                Effect::Accept
+            } else {
+                Effect::Refuse
+            });
+            self.order_refused = !accepted;
+            self.update_title();
+        }
+    }
+
+    fn select_tool(&mut self, tool: Option<Tool>) {
+        self.build_tool = tool.map(BuildTool::new);
+        if let Some(tool) = tool {
+            self.toolbar.show(tool);
+        }
+        self.scene.selection = None;
+        self.update_title();
+    }
+
+    /// Пока в игре нет своего текста, подсказки выводим в заголовок окна.
+    fn update_title(&self) {
+        let Some(running) = &self.running else { return };
+        let title = if let Some(tool) = &self.build_tool {
+            format!("simrust: {}", tool.tool.name())
+        } else if let Some(settler) = self.scene.selected_settler() {
+            let state = if self.order_refused {
+                "не получится: не дойти или занято"
+            } else {
+                activity_name(settler.activity())
+            };
+            format!("simrust: {}, {state}", settler.name)
+        } else if let Some((name, _)) = thing_info::describe(&self.scene) {
+            format!("simrust: {name}")
+        } else {
+            "simrust".to_owned()
+        };
+        running.window.set_title(&title);
+    }
+
+    /// Действия по нажатию клавиши. Движение камеры сюда не относится:
+    /// для него важно, что клавиша зажата, а не момент нажатия.
+    fn key_pressed(&mut self, event_loop: &ActiveEventLoop, key: KeyCode) {
+        match key {
+            // Esc отменяет по шагам: протягивание, инструмент, открытую
+            // категорию, и только потом открывает меню.
+            KeyCode::Escape if self.build_tool.is_some() => {
+                let dragged = self.build_tool.as_mut().is_some_and(BuildTool::stop_drag);
+                if !dragged {
+                    self.select_tool(None);
+                }
+            }
+            KeyCode::Escape if self.toolbar.open.is_some() => self.toolbar.open = None,
+            KeyCode::Escape => {
+                self.menu = Some(Menu::new(&self.saves));
+                self.input.release_all();
+                self.right_button = None;
+                self.set_rotating(false);
+            }
+            KeyCode::F5 => self.reload_config(),
+            KeyCode::F6 => self.save_by_hand(),
+            KeyCode::F9 => {
+                if let Err(error) = self.load(Slot::Manual) {
+                    self.fail(event_loop, error);
+                }
+            }
+            KeyCode::F3 => {
+                self.settings.debug_panel = !self.settings.debug_panel;
+                self.settings.save();
+            }
+            KeyCode::KeyF => {
+                // Инструмент сбрасывает выбор, а нам нужен следующий за выбранным.
+                let current = self.scene.selection;
+                self.select_tool(None);
+                self.scene.selection = current;
+                let place = self.scene.select_next_settler();
+                self.show_settler(place);
+            }
+            KeyCode::KeyM if self.toolbar.open == Some(Category::Build) => {
+                self.toolbar.material = self.toolbar.material.next();
+            }
+            KeyCode::KeyN => {
+                if let Err(error) = self.next_map() {
+                    self.fail(event_loop, error);
+                }
+            }
+            _ => {
+                if let Some(category) = Category::from_key(key) {
+                    self.toggle_category(category);
+                } else if let Some(tool) = self.toolbar.tool_for_key(key) {
+                    self.select_tool(Some(tool));
+                }
+            }
+        }
+    }
+
+    fn menu_key(&mut self, event_loop: &ActiveEventLoop, key: KeyCode) {
+        let Some(menu) = &mut self.menu else { return };
+        let settings = &mut self.settings;
+        let outcome = match key {
+            KeyCode::Escape => menu.back(),
+            KeyCode::ArrowUp | KeyCode::KeyW => {
+                menu.move_selection(-1);
+                Outcome::Nothing
+            }
+            KeyCode::ArrowDown | KeyCode::KeyS => {
+                menu.move_selection(1);
+                Outcome::Nothing
+            }
+            KeyCode::ArrowLeft | KeyCode::KeyA => menu.change(settings, -1),
+            KeyCode::ArrowRight | KeyCode::KeyD => menu.change(settings, 1),
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => menu.activate(settings),
+            _ => Outcome::Nothing,
+        };
+        self.finish_menu_action(event_loop, outcome);
+    }
+
+    /// Выбирает пункт меню под курсором. Возвращает `false`, если курсор мимо.
+    fn point_at_menu(&mut self) -> bool {
+        let (Some(menu), Some(running), Some(cursor)) =
+            (&mut self.menu, &self.running, self.input.cursor)
+        else {
+            return false;
+        };
+        let size = running.window.inner_size();
+        let screen = Vec2::new(size.width as f32, size.height as f32);
+        menu.panel(&self.settings)
+            .line_at(cursor, running.renderer.text_cell(), screen)
+            .is_some_and(|line| menu.select_line(line))
+    }
+
+    fn menu_click(&mut self, event_loop: &ActiveEventLoop) {
+        if self.point_at_menu()
+            && let Some(menu) = &mut self.menu
+        {
+            let outcome = menu.activate(&mut self.settings);
+            self.finish_menu_action(event_loop, outcome);
+        }
+    }
+
+    fn finish_menu_action(&mut self, event_loop: &ActiveEventLoop, outcome: Outcome) {
+        if outcome != Outcome::Nothing {
+            self.audio.play(Effect::Click);
+        }
+        match outcome {
+            Outcome::Nothing | Outcome::PageTurned => {}
+            Outcome::SettingsChanged => {
+                self.settings.save();
+                self.apply_settings();
+            }
+            Outcome::Close => self.menu = None,
+            Outcome::Save => {
+                self.menu = None;
+                self.save_by_hand();
+            }
+            Outcome::Load(slot) => {
+                self.menu = None;
+                if let Err(error) = self.load(slot) {
+                    self.fail(event_loop, error);
+                }
+            }
+            Outcome::Quit => event_loop.exit(),
+        }
+    }
+
+    /// Передаёт настройки окну и рендеру. Остальные читаются прямо в кадре.
+    fn apply_settings(&mut self) {
+        self.audio.set_volume(volume(&self.settings));
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        running.renderer.set_vsync(self.settings.vsync);
+        running
+            .renderer
+            .set_grass_density(self.settings.grass.density());
+        let window = &running.window;
+        if window.fullscreen().is_some() != self.settings.fullscreen {
+            // Окно без рамки во весь экран: видеорежим монитора не меняется.
+            let mode = self
+                .settings
+                .fullscreen
+                .then_some(Fullscreen::Borderless(None));
+            window.set_fullscreen(mode);
+        }
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+        self.result = Err(error);
+        event_loop.exit();
+    }
+}
+
+/// Продолжает с автосохранения. `None`, если его нет или оно не читается.
+fn continue_game(
+    saves: &mut Saves,
+    config: &Arc<Config>,
+    problems: &mut Vec<String>,
+) -> Option<World> {
+    match saves.read(Slot::Auto, config.clone()) {
+        Ok(world) => world,
+        Err(error) => {
+            log::error!("Автосохранение не прочитано: {error:#}");
+            problems.push("Автосохранение испорчено, начат новый мир".to_owned());
+            match saves.set_aside(Slot::Auto) {
+                Ok(path) => log::warn!("Оно отложено в {}", path.display()),
+                Err(error) => log::error!("Отложить его не удалось: {error:#}"),
+            }
+            None
+        }
+    }
+}
+
+fn volume(settings: &Settings) -> Volume {
+    Volume {
+        master: settings.volume as f32 / 100.0,
+        ambience: settings.ambience as f32 / 100.0,
+    }
+}
+
+fn new_world(seed: i32, config: Arc<Config>) -> World {
+    let scene = Scene::generate(seed, config);
+    let mut camera = Camera::new();
+    if let Some(settler) = scene.settlers.first() {
+        camera.look_at(settler.place());
+    }
+    World {
+        seed,
+        scene,
+        camera,
+    }
+}
+
+fn activity_name(activity: Activity) -> &'static str {
+    match activity {
+        Activity::Resting => "отдыхает",
+        Activity::Wandering => "гуляет",
+        Activity::FollowingOrder => "идёт по приказу",
+        Activity::GoingToChop => "идёт рубить дерево",
+        Activity::Chopping => "рубит дерево",
+        Activity::GoingToMine => "идёт копать скалу",
+        Activity::Mining => "копает скалу",
+        Activity::FetchingWood => "идёт за древесиной",
+        Activity::DeliveringWood => "несёт древесину",
+        Activity::GoingToBuild => "идёт строить",
+        Activity::Building => "строит",
+        Activity::GoingToGather => "идёт собирать ягоды",
+        Activity::Gathering => "собирает ягоды",
+        Activity::GoingToField => "идёт на грядки",
+        Activity::Tilling => "копает грядку",
+        Activity::Sowing => "сеет репу",
+        Activity::Harvesting => "собирает репу",
+        Activity::FetchingCargo => "идёт за грузом",
+        Activity::Storing => "несёт на склад",
+        Activity::GoingToEat => "идёт поесть",
+        Activity::Eating => "ест",
+        Activity::GoingToSleep => "идёт спать",
+        Activity::Sleeping => "спит",
+        Activity::GoingToWarm => "идёт греться",
+        Activity::Warming => "греется",
+        Activity::Refueling => "несёт дрова",
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.running.is_some() {
+            return;
+        }
+        match Self::start(event_loop, &self.scene, &self.settings) {
+            Ok(running) => {
+                self.running = Some(running);
+                self.apply_settings();
+            }
+            Err(error) => self.fail(event_loop, error),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(_) => {
+                if let Some(running) = &mut self.running {
+                    running.renderer.request_resize();
+                }
+            }
+            WindowEvent::Focused(false) => {
+                self.input.release_all();
+                if let Some(tool) = &mut self.build_tool {
+                    tool.stop_drag();
+                }
+                self.right_button = None;
+                self.set_rotating(false);
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                // PhysicalKey: место клавиши, а не буква. Поэтому WASD работает
+                // и в русской раскладке.
+                if let PhysicalKey::Code(key) = event.physical_key {
+                    // repeat: система повторяет нажатие, пока клавишу держат.
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        if self.menu.is_some() {
+                            self.menu_key(event_loop, key);
+                        } else {
+                            self.key_pressed(event_loop, key);
+                        }
+                    }
+                    self.input
+                        .set_key(key, event.state == ElementState::Pressed);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.input.cursor = Some(Vec2::new(position.x as f32, position.y as f32));
+                self.point_at_menu();
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.input.add_scroll(match delta {
+                MouseScrollDelta::LineDelta(_, lines) => lines,
+                // Тачпады присылают пиксели. Считаем 50 пикселей одним щелчком.
+                MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / 50.0,
+            }),
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state,
+                ..
+            } => match state {
+                ElementState::Pressed if self.menu.is_some() => self.menu_click(event_loop),
+                ElementState::Pressed if !self.rotating => self.left_pressed(),
+                ElementState::Pressed => {}
+                ElementState::Released => {
+                    if let Err(error) = self.left_released() {
+                        self.fail(event_loop, error);
+                    }
+                }
+            },
+            WindowEvent::MouseInput {
+                button: MouseButton::Right,
+                state,
+                ..
+            } => match state {
+                ElementState::Pressed if self.menu.is_none() => {
+                    self.right_button = Some(Vec2::ZERO)
+                }
+                ElementState::Pressed => {}
+                ElementState::Released => self.right_released(),
+            },
+            WindowEvent::RedrawRequested => {
+                if let Err(error) = self.frame() {
+                    self.fail(event_loop, error);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        // «Сырое» движение мыши: приходит, даже когда курсор упёрся в край.
+        if let DeviceEvent::MouseMotion { delta: (x, y) } = event
+            && let Some(moved) = &mut self.right_button
+        {
+            let delta = Vec2::new(x as f32, y as f32);
+            *moved += delta;
+            if self.rotating {
+                self.input.add_mouse_delta(delta);
+            } else if moved.length() > DRAG_THRESHOLD {
+                self.set_rotating(true);
+            }
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Все события обработаны, просим следующий кадр. Свёрнутое окно не рисуем:
+        // цикл заснёт до нового события и не будет зря греть процессор.
+        event_loop.set_control_flow(ControlFlow::Wait);
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let size = running.window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        if let Some(duration) = self.settings.frame_duration() {
+            let now = Instant::now();
+            if now < running.next_frame {
+                // Для предела FPS ещё рано: спим до нужного момента.
+                event_loop.set_control_flow(ControlFlow::WaitUntil(running.next_frame));
+                return;
+            }
+            // Отсчёт от прошлого срока, а не от «сейчас», иначе набегали бы
+            // опоздания. Но если отстали сильно, догонять не пытаемся.
+            running.next_frame = (running.next_frame + duration).max(now);
+        }
+        running.window.request_redraw();
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.save(Slot::Auto);
+        if let Err(error) = self.saves.finish() {
+            log::error!("Не сохранилось: {error:#}");
+        }
+        // Освобождаем Vulkan, пока окно ещё существует.
+        self.running = None;
+    }
+}

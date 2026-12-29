@@ -1,0 +1,227 @@
+//! Загрузка моделей из файлов glTF (.glb), сделанных в Blender.
+
+use anyhow::{Context as _, Result, ensure};
+use gltf::{Gltf, scene::Transform};
+
+use super::mesh::{MeshData, Vertex};
+
+// Файлы вшиты в программу: exe можно запускать из любой папки.
+pub const SPRUCE: &[u8] = include_bytes!("../../assets/models/spruce.glb");
+pub const DEAD_TREE: &[u8] = include_bytes!("../../assets/models/dead_tree.glb");
+pub const GRASS_SHORT: &[u8] = include_bytes!("../../assets/models/grass_short.glb");
+pub const GRASS_TALL: &[u8] = include_bytes!("../../assets/models/grass_tall.glb");
+pub const CURSED_TREE: &[u8] = include_bytes!("../../assets/models/cursed_tree.glb");
+pub const WALL_POST: &[u8] = include_bytes!("../../assets/models/wall_post.glb");
+pub const WALL_ARM: &[u8] = include_bytes!("../../assets/models/wall_arm.glb");
+pub const DOOR: &[u8] = include_bytes!("../../assets/models/door.glb");
+pub const DOOR_LEAF: &[u8] = include_bytes!("../../assets/models/door_leaf.glb");
+pub const WINDOW: &[u8] = include_bytes!("../../assets/models/window.glb");
+pub const TORCH: &[u8] = include_bytes!("../../assets/models/torch.glb");
+pub const BED: &[u8] = include_bytes!("../../assets/models/bed.glb");
+pub const BLANKET: &[u8] = include_bytes!("../../assets/models/blanket.glb");
+pub const BERRY_BUSH: &[u8] = include_bytes!("../../assets/models/berry_bush.glb");
+pub const BERRIES: &[u8] = include_bytes!("../../assets/models/berries.glb");
+pub const FLOOR: &[u8] = include_bytes!("../../assets/models/floor.glb");
+pub const FLOOR_QUARTER: &[u8] = include_bytes!("../../assets/models/floor_quarter.glb");
+pub const STONE_WALL_POST: &[u8] = include_bytes!("../../assets/models/stone_wall_post.glb");
+pub const STONE_WALL_ARM: &[u8] = include_bytes!("../../assets/models/stone_wall_arm.glb");
+pub const STONE_FLOOR: &[u8] = include_bytes!("../../assets/models/stone_floor.glb");
+pub const STONE_DOOR: &[u8] = include_bytes!("../../assets/models/stone_door.glb");
+pub const STONE_WINDOW: &[u8] = include_bytes!("../../assets/models/stone_window.glb");
+pub const STONE_TORCH: &[u8] = include_bytes!("../../assets/models/stone_torch.glb");
+pub const STONE_BED: &[u8] = include_bytes!("../../assets/models/stone_bed.glb");
+pub const HEARTH: &[u8] = include_bytes!("../../assets/models/hearth.glb");
+pub const STONE_HEARTH: &[u8] = include_bytes!("../../assets/models/stone_hearth.glb");
+pub const HEARTH_FIRE: &[u8] = include_bytes!("../../assets/models/hearth_fire.glb");
+pub const STONE_FLOOR_QUARTER: &[u8] =
+    include_bytes!("../../assets/models/stone_floor_quarter.glb");
+pub const SETTLER_BODY: &[u8] = include_bytes!("../../assets/models/settler_body.glb");
+pub const SETTLER_CLOAK: &[u8] = include_bytes!("../../assets/models/settler_cloak.glb");
+pub const SETTLER_ARM: &[u8] = include_bytes!("../../assets/models/settler_arm.glb");
+pub const SETTLER_LEG: &[u8] = include_bytes!("../../assets/models/settler_leg.glb");
+pub const SETTLER_AXE: &[u8] = include_bytes!("../../assets/models/settler_axe.glb");
+pub const SETTLER_HAMMER: &[u8] = include_bytes!("../../assets/models/settler_hammer.glb");
+pub const LOG_PILE: &[u8] = include_bytes!("../../assets/models/log_pile.glb");
+pub const STONE_PILE: &[u8] = include_bytes!("../../assets/models/stone_pile.glb");
+pub const SETTLER_PICKAXE: &[u8] = include_bytes!("../../assets/models/settler_pickaxe.glb");
+pub const BERRY_BASKET: &[u8] = include_bytes!("../../assets/models/berry_basket.glb");
+pub const TURNIP_CRATE: &[u8] = include_bytes!("../../assets/models/turnip_crate.glb");
+pub const CROP_PLOT: &[u8] = include_bytes!("../../assets/models/crop_plot.glb");
+pub const CROP_SPROUTS: &[u8] = include_bytes!("../../assets/models/crop_sprouts.glb");
+pub const CROP_LEAVES: &[u8] = include_bytes!("../../assets/models/crop_leaves.glb");
+pub const CROP_ROOTS: &[u8] = include_bytes!("../../assets/models/crop_roots.glb");
+pub const SETTLER_HOE: &[u8] = include_bytes!("../../assets/models/settler_hoe.glb");
+
+/// Материалы с таким началом имени светятся только в темноте.
+const LAMP_PREFIX: &str = "lamp_";
+
+/// Собирает все части модели в один меш. Текстур нет: цвет каждой части
+/// берётся из её материала и записывается в вершины.
+pub fn load(bytes: &[u8]) -> Result<MeshData> {
+    let file = Gltf::from_slice(bytes)?;
+    let blob = file.blob.as_deref();
+
+    // Сдвиг или поворот объекта в Blender мы не читаем. Лучше сразу сообщить
+    // об этом, чем потом искать, почему модель стоит криво.
+    for node in file.nodes() {
+        let identity = Transform::Matrix {
+            matrix: glam::Mat4::IDENTITY.to_cols_array_2d(),
+        };
+        ensure!(
+            node.transform().matrix() == identity.matrix(),
+            "примените трансформации объекта в Blender (Ctrl+A)"
+        );
+    }
+
+    let mut mesh = MeshData::default();
+    for primitive in file.meshes().flat_map(|mesh| mesh.primitives()) {
+        ensure!(
+            primitive.mode() == gltf::mesh::Mode::Triangles,
+            "модель должна состоять из треугольников"
+        );
+        let material = primitive.material();
+        let [r, g, b, _] = material.pbr_metallic_roughness().base_color_factor();
+        let glows = material
+            .emissive_factor()
+            .iter()
+            .any(|&channel| channel > 0.0);
+        let is_lamp = material
+            .name()
+            .is_some_and(|name| name.starts_with(LAMP_PREFIX));
+        let glow = match (glows, is_lamp) {
+            (false, _) => 0.0,
+            (true, false) => 1.0,
+            (true, true) => -1.0,
+        };
+        let color = [r, g, b, glow];
+
+        let reader = primitive.reader(|_| blob);
+        let positions = reader.read_positions().context("нет координат вершин")?;
+        let normals = reader.read_normals().context("нет нормалей")?;
+        let indices = reader.read_indices().context("нет индексов")?;
+
+        // Индексы части считаются от её первой вершины, а меш общий.
+        let first = mesh.vertices.len() as u32;
+        mesh.vertices
+            .extend(positions.zip(normals).map(|(position, normal)| Vertex {
+                position,
+                normal,
+                color,
+            }));
+        mesh.indices
+            .extend(indices.into_u32().map(|index| first + index));
+    }
+    ensure!(!mesh.indices.is_empty(), "модель пустая");
+    Ok(mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+
+    use super::*;
+    use crate::world::MeshKind;
+
+    const MODELS: [MeshKind; 11] = [
+        MeshKind::Spruce,
+        MeshKind::DeadTree,
+        MeshKind::CursedTree,
+        MeshKind::WallPost,
+        MeshKind::WallArm,
+        MeshKind::Window,
+        MeshKind::Door,
+        MeshKind::StoneWindow,
+        MeshKind::StoneDoor,
+        MeshKind::StoneTorch,
+        MeshKind::Torch,
+    ];
+    const TREES: usize = 3;
+
+    #[test]
+    fn trees_stand_on_the_ground_and_match_pick_boxes() {
+        for &kind in &MODELS[..TREES] {
+            let mesh = MeshData::new(kind).unwrap();
+            let positions = || mesh.vertices.iter().map(|v| Vec3::from(v.position));
+            let low = positions().reduce(Vec3::min).unwrap();
+            let high = positions().reduce(Vec3::max).unwrap();
+            // Корни немного уходят в землю, высота разумная.
+            assert!((-0.2..=0.0).contains(&low.y), "{kind:?}: {low}");
+            assert!(high.y > 1.0 && high.y < 2.5, "{kind:?}: {high}");
+
+            let bounds = kind.pick_box();
+            assert!(low.cmple(bounds.min).all(), "{kind:?}: {low}");
+            assert!(high.cmpge(bounds.max).all(), "{kind:?}: {high}");
+            assert!(bounds.max.y > high.y * 0.8, "{kind:?}: {high}");
+        }
+    }
+
+    #[test]
+    fn magic_and_fire_always_glow_and_windows_only_at_night() {
+        for kind in MODELS {
+            let mesh = MeshData::new(kind).unwrap();
+            let has = |glow| mesh.vertices.iter().any(|vertex| vertex.color[3] == glow);
+            let burns = matches!(
+                kind,
+                MeshKind::CursedTree | MeshKind::Torch | MeshKind::StoneTorch
+            );
+            assert_eq!(has(1.0), burns, "{kind:?}");
+            let is_window = matches!(kind, MeshKind::Window | MeshKind::StoneWindow);
+            assert_eq!(has(-1.0), is_window, "{kind:?}");
+        }
+    }
+
+    /// Поселенец проходит в дверь, а его части крепятся там, где ждёт игра.
+    #[test]
+    fn settler_parts_have_the_right_size() {
+        let bounds = |kind| {
+            let vertices = MeshData::new(kind).unwrap().vertices;
+            let positions = || vertices.iter().map(|v| Vec3::from(v.position));
+            let low = positions().reduce(Vec3::min).unwrap();
+            (low, positions().reduce(Vec3::max).unwrap())
+        };
+        let (low, high) = bounds(MeshKind::SettlerBody);
+        assert!(high.y < 1.0 && low.y > 0.2 && high.x < 0.3, "{low} {high}");
+        let (sole, hip) = bounds(MeshKind::SettlerLeg);
+        assert!((sole.y + 0.36).abs() < 0.01, "ступня на земле: {sole}");
+        assert!(hip.y.abs() < 0.05, "начало координат в бедре: {hip}");
+        let (_, shoulder) = bounds(MeshKind::SettlerArm);
+        assert!(shoulder.y.abs() < 0.05, "и в плече: {shoulder}");
+    }
+
+    /// Детали стен не вылезают за свою клетку, а плечо доходит до её края.
+    #[test]
+    fn wall_parts_fit_the_tile() {
+        for kind in [
+            MeshKind::WallPost,
+            MeshKind::WallArm,
+            MeshKind::Window,
+            MeshKind::Door,
+            MeshKind::Torch,
+            MeshKind::Bed,
+            MeshKind::Blanket,
+            MeshKind::BerryBush,
+            MeshKind::Floor,
+            MeshKind::StoneWallPost,
+            MeshKind::StoneWallArm,
+            MeshKind::StoneFloor,
+            MeshKind::StoneDoor,
+            MeshKind::StoneWindow,
+            MeshKind::StoneTorch,
+            MeshKind::StoneBed,
+            MeshKind::Hearth,
+            MeshKind::StoneHearth,
+            MeshKind::CropPlot,
+            MeshKind::CropLeaves,
+        ] {
+            for vertex in MeshData::new(kind).unwrap().vertices {
+                let [x, _, z] = vertex.position;
+                assert!(x.abs() < 0.52 && z.abs() < 0.52, "{kind:?}: {x} {z}");
+            }
+        }
+        for arm in [MeshKind::WallArm, MeshKind::StoneWallArm] {
+            let arm = MeshData::new(arm).unwrap();
+            let reach = arm.vertices.iter().map(|v| v.position[2]);
+            assert!(reach.fold(0.0, f32::max) >= 0.499);
+        }
+    }
+}

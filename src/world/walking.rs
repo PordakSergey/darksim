@@ -1,0 +1,386 @@
+//! Где можно ходить: связывает поселенцев с картой и постройками.
+
+use glam::Vec3;
+
+use super::{
+    area::{Area, SIDES, TilePos, offset},
+    bushes::Bush,
+    map::{self, MAP_SIZE, TileKind},
+    picking::Ray,
+    scene::{Mark, Object, Scene, Selection},
+    settlers::{Settler, SettlerId, find_path},
+    sounds::Before,
+    structures::Structure,
+    work::{Job, Others},
+};
+
+/// Уступ выше этого не перешагнуть: на скалу не забраться.
+const MAX_STEP: f32 = 0.2;
+
+/// Самый большой шаг времени для поселенцев, секунды.
+const MAX_STEP_TIME: f32 = 0.1;
+
+/// Сколько клеток должно быть доступно пешком от места высадки.
+const ROOM_TO_LIVE: usize = 300;
+
+impl Scene {
+    /// Можно ли шагнуть из клетки в соседнюю и насколько это медленно.
+    pub(super) fn walk_cost(&self, from: TilePos, to: TilePos) -> Option<f32> {
+        let ground = self.map.get(to.0, to.1)?;
+        if ground.kind == TileKind::Water
+            || (ground.height - self.tile_height(from)).abs() > MAX_STEP
+        {
+            return None;
+        }
+        let slowness = &self.config.settlers.slowness;
+        match self.structures().standing(to) {
+            Some(Structure::Door) => return Some(slowness.door),
+            Some(Structure::Bed) => return Some(slowness.bed),
+
+            Some(Structure::Wall | Structure::Window | Structure::Torch | Structure::Hearth) => {
+                return None;
+            }
+            Some(Structure::Floor) | None => {}
+        }
+        let ground = if self.work.has_tree(to) {
+            slowness.tree
+        } else if self.bushes.get(to).is_some() {
+            slowness.bush
+        } else if ground.kind == TileKind::Forest {
+            slowness.forest
+        } else {
+            1.0
+        };
+        let has_snow = self.snow.cover > 0.0 && self.structures().room_at(to).is_none();
+        let snow = if has_snow { self.snow.cover } else { 0.0 };
+        Some(ground * (1.0 + (slowness.snow - 1.0) * snow))
+    }
+
+    /// Всё, чем заняты поселенцы.
+    pub fn update_settlers(&mut self, dt: f32) {
+        // При ускоренном времени шаг большой, делим его на части: иначе
+        // поселенец не успевал бы ничего начать и закончить за один раз.
+        let steps = (dt / MAX_STEP_TIME).ceil().max(1.0);
+        let dt = dt / steps;
+        for _ in 0..steps as u32 {
+            self.step_settlers(dt);
+            self.update_falling(dt);
+            self.update_weather(self.game_hours(dt));
+        }
+        self.forget_missing_selection();
+    }
+
+    fn step_settlers(&mut self, dt: f32) {
+        // Забираем поселенцев из сцены на время: им нужно её читать,
+        // а Rust не разрешает читать и менять одно и то же сразу.
+        let mut settlers = std::mem::take(&mut self.settlers);
+        for index in 0..settlers.len() {
+            let others = Others::new(&settlers, index);
+            let settler = &mut settlers[index];
+            let before = Before::new(settler);
+            self.update_needs(settler, dt);
+            if others.stand_at(settler.tile()) {
+                settler.make_way();
+            }
+            self.update_job(settler, &others, dt * settler.vigor);
+            settler.update(
+                dt,
+                &|from, to| self.walk_cost(from, to),
+                |tile| self.floor_height(tile),
+                &self.config.settlers,
+            );
+            self.settler_sounds(settler, &before);
+        }
+        self.settlers = settlers;
+    }
+
+    /// Приказ выбранному поселенцу по щелчку в мир (см. `order_selected`).
+    pub fn order_at(&mut self, ray: Ray) -> Option<bool> {
+        let tree = self.pick_object(ray).and_then(|id| self.tree_of(id));
+        match tree {
+            Some(tree) => self.order_selected(tree),
+            None => self.order_selected(self.tile_under(ray)?),
+        }
+    }
+
+    /// Приказывает выбранному поселенцу идти в клетку, а если там скала,
+    /// дерево, спелый куст или кровать, то копать, рубить, поесть или лечь. `None`, если
+    /// никто не выбран, `Some(false)`, если туда не дойти.
+    pub fn order_selected(&mut self, goal: TilePos) -> Option<bool> {
+        let Some(Selection::Settler(SettlerId(index))) = self.selection else {
+            return None;
+        };
+        let mut settlers = std::mem::take(&mut self.settlers);
+        let others = Others::new(&settlers, index);
+        let accepted = settlers.get_mut(index).map(|settler| {
+            if let Some(accepted) = self.assign_rock(settler, goal) {
+                return accepted;
+            }
+            if self.work.has_tree(goal) {
+                self.assign_tree(settler, goal)
+            } else if self.bushes.get(goal).is_some_and(Bush::is_ripe) {
+                self.assign_meal(settler, goal)
+            } else if self.structures().standing(goal) == Some(Structure::Bed) {
+                // Занятую кровать не отбирает.
+                !others.has_taken(Job::Sleep(goal)) && self.assign_bed(settler, goal)
+            } else {
+                settler.order(
+                    goal,
+                    &|from, to| self.walk_cost(from, to),
+                    &self.config.settlers,
+                )
+            }
+        });
+        self.settlers = settlers;
+        accepted
+    }
+
+    /// Выбирает следующего поселенца, а после последнего снова первого.
+    /// Возвращает его место.
+    pub fn select_next_settler(&mut self) -> Option<Vec3> {
+        let next = match self.selection {
+            Some(Selection::Settler(SettlerId(index))) => (index + 1) % self.settlers.len(),
+            _ => 0,
+        };
+        self.select_settler(SettlerId(next))
+    }
+
+    /// Возвращает место выбранного.
+    pub fn select_settler(&mut self, id: SettlerId) -> Option<Vec3> {
+        let place = self.settlers.get(id.0)?.place();
+        self.selection = Some(Selection::Settler(id));
+        Some(place)
+    }
+
+    pub fn is_selected(&self, id: SettlerId) -> bool {
+        self.selection == Some(Selection::Settler(id))
+    }
+
+    pub fn selected_settler(&self) -> Option<&Settler> {
+        match self.selection {
+            Some(Selection::Settler(SettlerId(index))) => self.settlers.get(index),
+            _ => None,
+        }
+    }
+
+    /// Поселенец под курсором. Деревья его не заслоняют: в лесу по нему
+    /// иначе было бы не попасть.
+    pub(super) fn pick_settler(&self, ray: Ray) -> Option<SettlerId> {
+        let ground = self.map.raycast(ray).unwrap_or(f32::INFINITY);
+        self.settlers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, settler)| {
+                Some((SettlerId(index), ray.hit_aabb(settler.pick_box())?))
+            })
+            .filter(|&(_, distance)| distance < ground)
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(id, _)| id)
+    }
+
+    /// Поселенцы, а для выбранного ещё и клетка, куда он идёт.
+    pub(super) fn settler_objects(&self) -> Vec<(Object, Mark)> {
+        let mut objects = Vec::new();
+        for (index, settler) in self.settlers.iter().enumerate() {
+            let selected = self.selection == Some(Selection::Settler(SettlerId(index)));
+            objects.extend(settler.objects().into_iter().map(|part| (part, Mark::None)));
+            if selected {
+                // Подсвечиваем место под ногами: закрашенную фигуру не разглядеть.
+                let mut place = self.tile_highlight(settler.tile());
+                let height = place.transform.w_axis.y;
+                place.transform.w_axis = settler.place().with_y(height).extend(1.0);
+                objects.push((place, Mark::Selected));
+            }
+            if let Some(goal) = settler.path().last().filter(|_| selected) {
+                objects.push((self.tile_highlight(goal), Mark::Allowed));
+            }
+        }
+        objects
+    }
+
+    /// Насколько открыта дверь: 0 закрыта, 1 распахнута. Открывается сама
+    /// перед тем, кто подошёл.
+    pub(super) fn door_opening(&self, tile: TilePos) -> f32 {
+        const FAR: f32 = 1.1;
+        const NEAR: f32 = 0.6;
+        let door = map::tile_center(tile.0, tile.1);
+        let nearest = self
+            .settlers
+            .iter()
+            .map(|settler| settler.place().with_y(0.0).distance(door))
+            .fold(f32::INFINITY, f32::min);
+        ((FAR - nearest) / (FAR - NEAR)).clamp(0.0, 1.0)
+    }
+
+    /// Высота, на которой стоят ступни: земля, пол поверх неё или кровать.
+    pub(super) fn floor_height(&self, tile: TilePos) -> f32 {
+        const FLOOR: f32 = 0.038;
+        // Верх тюфяка, как у модели в `assets/blender/structures.py`.
+        const BED: f32 = 0.24;
+        let on_floor = if self.structures().has_floor(tile) {
+            FLOOR
+        } else {
+            0.0
+        };
+        match self.structures().standing(tile) {
+            Some(Structure::Bed) => self.tile_height(tile) + BED,
+            _ => self.tile_height(tile) + on_floor,
+        }
+    }
+
+    /// Высаживает первых поселенцев: поближе к середине карты, но не на
+    /// крошечный островок, откуда никуда не уйти.
+    pub(super) fn add_settlers(&mut self) {
+        let middle = MAP_SIZE as i32 / 2;
+        let mut tiles: Vec<TilePos> = self
+            .map
+            .land()
+            .map(|(x, z, _)| (x as i32, z as i32))
+            .filter(|&tile| self.is_open_place(tile))
+            .collect();
+        tiles.sort_by_key(|&(x, z)| (x - middle).pow(2) + (z - middle).pow(2));
+        // Скала тоже суша, но с неё не спуститься. Это отсеет проверка места.
+        let Some(tile) = tiles
+            .into_iter()
+            .find(|&tile| self.reachable_from(tile, ROOM_TO_LIVE) >= ROOM_TO_LIVE)
+        else {
+            log::warn!("На карте нет места для поселенца");
+            return;
+        };
+        for (number, tile) in self.landing_places(tile).into_iter().enumerate() {
+            let height = self.floor_height(tile);
+            self.settlers.push(Settler::newcomer(number, tile, height));
+        }
+    }
+
+    /// Места для высадки вокруг `start`: рядом, но не вплотную друг к другу.
+    fn landing_places(&self, start: TilePos) -> Vec<TilePos> {
+        const RADIUS: i32 = 6;
+        let (x, z) = start;
+        let distance = |a: TilePos, b: TilePos| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+        let near = Area::between((x - RADIUS, z - RADIUS), (x + RADIUS, z + RADIUS));
+        let is_free = |tile: TilePos| {
+            let path = find_path(start, tile, 500, |from, to| self.walk_cost(from, to));
+            self.bushes.get(tile).is_none() && !self.work.has_tree(tile) && path.is_some()
+        };
+        let mut tiles: Vec<TilePos> = near.tiles().collect();
+        tiles.sort_by_key(|&tile| (tile.0 - x).pow(2) + (tile.1 - z).pow(2));
+        let mut places = vec![start];
+        for tile in tiles {
+            if places.len() == self.config.settlers.count {
+                break;
+            }
+            if places.iter().all(|&place| distance(place, tile) >= 2) && is_free(tile) {
+                places.push(tile);
+            }
+        }
+        places
+    }
+
+    /// Трава, вокруг которой нет деревьев: поселенца хорошо видно.
+    fn is_open_place(&self, (x, z): TilePos) -> bool {
+        let is_grass = |tile: TilePos| {
+            let ground = self.map.get(tile.0, tile.1);
+            ground.is_some_and(|ground| ground.kind == TileKind::Grass)
+        };
+        Area::between((x - 2, z - 2), (x + 2, z + 2))
+            .tiles()
+            .all(is_grass)
+    }
+
+    /// Сколько клеток доступно пешком, но не больше `limit`.
+    fn reachable_from(&self, start: TilePos, limit: usize) -> usize {
+        let mut seen = std::collections::BTreeSet::from([start]);
+        let mut queue = vec![start];
+        while let Some(tile) = queue.pop() {
+            for side in SIDES {
+                let next = offset(tile, side);
+                if seen.len() < limit && self.walk_cost(tile, next).is_some() && seen.insert(next) {
+                    queue.push(next);
+                }
+            }
+        }
+        seen.len()
+    }
+}
+
+/// Направляет луч сверху вниз в точку: удобно в тестах.
+#[cfg(test)]
+fn down_at(point: Vec3) -> Ray {
+    Ray {
+        origin: point + Vec3::Y * 20.0,
+        direction: Vec3::NEG_Y,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Plan;
+
+    #[test]
+    fn every_map_gets_settlers_with_room_to_live() {
+        for seed in 1..=20 {
+            let scene = Scene::generate(seed, Default::default());
+            let count = scene.config.settlers.count;
+            let tiles: Vec<TilePos> = scene.settlers.iter().map(Settler::tile).collect();
+            let places: std::collections::BTreeSet<TilePos> = tiles.iter().copied().collect();
+            assert_eq!(places.len(), count, "seed {seed}: у каждого своё место");
+            for tile in tiles {
+                let kind = scene.map.get(tile.0, tile.1).unwrap().kind;
+                assert!(!matches!(kind, TileKind::Water), "seed {seed}");
+            }
+        }
+    }
+
+    /// Комната с дверью: поселенец снаружи получает приказ войти.
+    fn scene_with_house() -> (Scene, TilePos) {
+        let grass = map::Tile {
+            kind: TileKind::Grass,
+            height: 0.3,
+        };
+        let mut scene = Scene::empty(map::Map::from_fn(|_, _| grass));
+        scene.settlers.push(Settler::new("Проба", (60, 60), 0.3));
+        scene.build_now(Plan::walls(Area::between((62, 58), (66, 62))));
+        scene.build_now(Plan::single(Structure::Door, (66, 60)));
+        (scene, (64, 60))
+    }
+
+    #[test]
+    fn enters_the_house_through_the_door() {
+        let (mut scene, inside) = scene_with_house();
+        assert_eq!(scene.order_selected(inside), None, "никто не выбран");
+        let place = scene.settlers[0].place();
+        scene.selection = scene.pick(down_at(place));
+        assert_eq!(scene.selection, Some(Selection::Settler(SettlerId(0))));
+        assert_eq!(scene.order_selected(inside), Some(true));
+
+        let mut used_door = false;
+        for _ in 0..1000 {
+            scene.update_settlers(0.05);
+            let tile = scene.settlers[0].tile();
+            let standing = scene.structures().standing(tile);
+            assert!(matches!(standing, None | Some(Structure::Door)), "{tile:?}");
+            if standing == Some(Structure::Door) {
+                used_door = true;
+                assert_eq!(scene.door_opening(tile), 1.0);
+            }
+            if tile == inside {
+                break;
+            }
+        }
+        assert!(used_door);
+        assert_eq!(scene.settlers[0].tile(), inside);
+        assert_eq!(scene.door_opening((66, 60)), 0.0, "закрылась за ним");
+    }
+
+    #[test]
+    fn closed_room_is_unreachable() {
+        let (mut scene, inside) = scene_with_house();
+        scene.selection = Some(Selection::Settler(SettlerId(0)));
+        let door = (66, 60);
+        scene.execute(Plan::Demolish(Area::between(door, door)));
+        scene.build_now(Plan::walls(Area::between(door, door)));
+        assert_eq!(scene.order_selected(inside), Some(false));
+    }
+}
