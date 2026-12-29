@@ -14,6 +14,7 @@ use super::{
     construction::Plan,
     fields::Fields,
     fires,
+    fishing::Fishery,
     hearths::Hearths,
     items::{Piles, Stockpile},
     light::Light,
@@ -99,12 +100,17 @@ pub enum MeshKind {
     SettlerHammer,
     SettlerPickaxe,
     SettlerHoe,
+    SettlerRod,
+    /// Поплавок на воде.
+    FishingFloat,
     /// Брёвна на земле.
     LogPile,
     /// Корзина с ягодами.
     BerryBasket,
     /// Ящик с репой.
     TurnipCrate,
+    /// Лоток с рыбой.
+    FishTray,
     // Грядка и то, что на ней (см. `fields.rs`).
     CropPlot,
     CropSprouts,
@@ -114,7 +120,7 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 64] = [
         Self::Cube,
         Self::Plane,
         Self::Spruce,
@@ -168,9 +174,12 @@ impl MeshKind {
         Self::SettlerHammer,
         Self::SettlerPickaxe,
         Self::SettlerHoe,
+        Self::SettlerRod,
+        Self::FishingFloat,
         Self::LogPile,
         Self::BerryBasket,
         Self::TurnipCrate,
+        Self::FishTray,
         Self::CropPlot,
         Self::CropSprouts,
         Self::CropLeaves,
@@ -260,6 +269,7 @@ impl MeshKind {
             Self::LogPile => (0.38, 0.0, 0.38),
             Self::BerryBasket => (0.27, 0.0, 0.40),
             Self::TurnipCrate => (0.27, 0.0, 0.35),
+            Self::FishTray => (0.30, 0.0, 0.25),
             Self::StonePile => (0.34, 0.0, 0.36),
             // По постройкам и поселенцам щёлкают иначе: см.
             // `Structures::pick_boxes` и `Settler::pick_box`.
@@ -332,6 +342,8 @@ pub enum Mark {
     Stock,
     /// Размеченная грядка, которую ещё не вскопали.
     Field,
+    /// Зона рыбалки на воде.
+    Fish,
 }
 
 /// Видны ли крыши и в какие дома игрок заглядывает.
@@ -381,6 +393,8 @@ pub struct Scene {
     pub(super) stockpile: Stockpile,
     pub(super) hearths: Hearths,
     pub(super) fields: Fields,
+    #[serde(default)]
+    pub(super) fishery: Fishery,
     /// Всё построенное по клеткам. Менять только через `execute`.
     pub(super) structures: Structures,
     pub(super) blueprints: Blueprints,
@@ -461,6 +475,7 @@ impl Scene {
             stockpile: Stockpile::default(),
             hearths: Hearths::default(),
             fields: Fields::default(),
+            fishery: Fishery::default(),
             structures,
             blueprints: Blueprints::default(),
             has_structure_changes: false,
@@ -503,6 +518,7 @@ impl Scene {
         visible.extend(bushes);
         visible.extend(self.stock_objects());
         visible.extend(self.field_marks());
+        visible.extend(self.fishing_marks());
         visible.extend(self.field_objects().map(|part| (part, Mark::None)));
         let piles = self.pile_objects();
         visible.extend(piles.map(|(_, pile)| (pile, Mark::None)));

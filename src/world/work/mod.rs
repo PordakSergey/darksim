@@ -6,6 +6,7 @@
 mod building;
 mod chopping;
 mod farming;
+mod fishing;
 mod gathering;
 mod hauling;
 mod mining;
@@ -39,6 +40,8 @@ pub enum Job {
     Build(Site),
     /// Собрать ягоды впрок с куста в этой клетке.
     Gather(TilePos),
+    /// Ловить рыбу в этой клетке воды, стоя рядом.
+    Fish(TilePos),
     /// Вскопать грядку, засеять её и собрать урожай.
     Till(TilePos),
     Sow(TilePos),
@@ -232,6 +235,7 @@ impl Scene {
             Some(Job::Deliver(site)) => self.deliver(settler, site),
             Some(Job::Build(site)) => self.build(settler, site, others, dt),
             Some(Job::Gather(tile)) => self.gather(settler, tile, dt),
+            Some(Job::Fish(tile)) => self.fish(settler, tile, others, dt),
             Some(Job::Till(tile)) => self.till_field(settler, tile, dt),
             Some(Job::Sow(tile)) => self.sow(settler, tile, dt),
             Some(Job::Harvest(tile)) => self.harvest(settler, tile, dt),
@@ -277,8 +281,8 @@ impl Scene {
     }
 
     /// Самая важная для этого поселенца работа. При равных приоритетах дрова
-    /// важнее стройки, стройка важнее грядок, а грядки важнее рубки, сбора ягод
-    /// и копания: созревшее может замёрзнуть. На склад носят в последнюю очередь.
+    /// важнее стройки, стройка важнее грядок, а грядки важнее рубки, сбора ягод,
+    /// рыбалки и копания: созревшее может замёрзнуть. На склад носят в последнюю очередь.
     fn find_work(&self, settler: &Settler, others: &Others) -> Option<(Job, Vec<TilePos>)> {
         (1..=LOWEST).find_map(|level| {
             let does = |duty| settler.duties.priority(duty) == Some(level);
@@ -299,7 +303,8 @@ impl Scene {
         })
     }
 
-    /// То, что игрок пометил: деревья, кусты и скалы. `does`: что из этого
+    /// То, что игрок пометил: деревья, кусты, места для рыбалки и
+    /// скалы. `does`: что из этого
     /// сейчас искать.
     fn find_marked_job(
         &self,
@@ -314,6 +319,9 @@ impl Scene {
         }
         if does(Duty::Gather) {
             places.extend(self.gathering_places());
+        }
+        if does(Duty::Fish) {
+            places.extend(self.fishing_places());
         }
         if does(Duty::Mine) {
             places.extend(self.mining_places());

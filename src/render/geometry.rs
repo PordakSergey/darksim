@@ -61,7 +61,10 @@ impl Instance {
     }
 
     pub fn new(object: &Object, mark: Mark) -> Self {
-        let is_ghost = matches!(mark, Mark::Blueprint | Mark::Stock | Mark::Field);
+        let is_ghost = matches!(
+            mark,
+            Mark::Blueprint | Mark::Stock | Mark::Field | Mark::Fish
+        );
         let surface = if is_ghost {
             Surface::Ghost
         } else if object.mesh.gathers_snow() {
@@ -93,6 +96,7 @@ fn overlay(mark: Mark) -> [f32; 4] {
         Mark::Blueprint => [0.26, 0.34, 0.40, 0.62],
         Mark::Stock => [0.30, 0.25, 0.15, 0.80],
         Mark::Field => [0.17, 0.085, 0.045, 0.85],
+        Mark::Fish => [0.10, 0.20, 0.22, 0.80],
     }
 }
 

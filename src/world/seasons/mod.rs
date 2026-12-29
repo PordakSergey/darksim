@@ -89,7 +89,7 @@ impl Scene {
         temperature(self.time, &self.config.seasons)
     }
 
-    /// Снег, ягоды, грядки и огонь в очагах. `hours`: сколько прошло игровых часов.
+    /// Снег, ягоды, рыба, грядки и огонь в очагах. `hours`: сколько прошло игровых часов.
     pub(super) fn update_weather(&mut self, hours: f32) {
         let config = self.config.clone();
         let outdoors = self.outdoor_temperature();
@@ -115,6 +115,12 @@ impl Scene {
         } else if outdoors > berries.grow_above {
             self.bushes.grow(hours);
         }
+        let share = if is_frost {
+            config.fishing.frost_percent as f32 / 100.0
+        } else {
+            1.0
+        };
+        self.fishery.wait(hours * share);
         self.burn_hearths(hours);
         self.grow_fields(hours);
     }

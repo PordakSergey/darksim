@@ -8,6 +8,7 @@ mod camera;
 mod construction;
 mod fields;
 mod fires;
+mod fishing;
 mod grass;
 mod hearths;
 mod items;

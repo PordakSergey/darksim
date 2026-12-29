@@ -122,6 +122,7 @@ fn duty_name(duty: Duty) -> &'static str {
         Duty::Build => "Стройка",
         Duty::Farm => "Огород",
         Duty::Gather => "Ягоды",
+        Duty::Fish => "Рыбалка",
         Duty::Chop => "Рубка",
         Duty::Mine => "Копание",
         Duty::Haul => "Склад",

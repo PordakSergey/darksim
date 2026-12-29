@@ -62,6 +62,7 @@ impl Category {
                 Tool::Stock,
                 Tool::Mine,
                 Tool::Farm,
+                Tool::Fish,
             ],
         }
     }
@@ -397,7 +398,7 @@ mod tests {
         );
         toolbar.toggle(Category::Orders);
         assert_eq!(toolbar.tool_for_key(KeyCode::Digit1), Some(Tool::Chop));
-        assert_eq!(toolbar.tool_for_key(KeyCode::Digit7), None);
+        assert_eq!(toolbar.tool_for_key(KeyCode::Digit8), None);
         toolbar.toggle(Category::Orders);
         assert_eq!(toolbar.open, None, "второе нажатие закрывает");
         toolbar.toggle_table();

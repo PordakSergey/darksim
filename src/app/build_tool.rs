@@ -17,6 +17,7 @@ pub enum Tool {
     Stock,
     Mine,
     Farm,
+    Fish,
 }
 
 impl Tool {
@@ -29,6 +30,7 @@ impl Tool {
             Self::Stock => "склад",
             Self::Mine => "копать",
             Self::Farm => "грядки",
+            Self::Fish => "рыбалка",
         }
     }
 
@@ -69,6 +71,7 @@ impl Tool {
             Self::Stock => "Протяните зону: сюда снесут всё, что лежит вокруг, ещё раз: убрать",
             Self::Mine => "Протяните область на скале: её выкопают с края вглубь, ещё раз: снять",
             Self::Farm => "Протяните по земле: вскопают, засеют репой и соберут, ещё раз: убрать",
+            Self::Fish => "Протяните по воде у берега или моста: наловят рыбы, ещё раз: убрать",
         }
     }
 }
@@ -130,6 +133,7 @@ impl BuildTool {
             Tool::Stock => Plan::Stock(area),
             Tool::Mine => Plan::Mine(area),
             Tool::Farm => Plan::Farm(area),
+            Tool::Fish => Plan::Fish(area),
         }
     }
 }

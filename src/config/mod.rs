@@ -8,6 +8,7 @@
 
 mod construction;
 mod farming;
+mod fishing;
 mod hunger;
 mod seasons;
 mod settlers;
@@ -28,6 +29,7 @@ use toml::{Table, Value};
 
 pub use construction::ConstructionConfig;
 pub use farming::FarmingConfig;
+pub use fishing::FishingConfig;
 pub use hunger::HungerConfig;
 pub use seasons::SeasonsConfig;
 pub use settlers::{SettlersConfig, Wander};
@@ -61,6 +63,7 @@ pub struct Config {
     pub sleep: SleepConfig,
     pub hunger: HungerConfig,
     pub farming: FarmingConfig,
+    pub fishing: FishingConfig,
     pub seasons: SeasonsConfig,
     pub warmth: WarmthConfig,
 }
@@ -100,6 +103,7 @@ impl Config {
             sleep: read_section(folder, &mut problems),
             hunger: read_section(folder, &mut problems),
             farming: read_section(folder, &mut problems),
+            fishing: read_section(folder, &mut problems),
             seasons: read_section(folder, &mut problems),
             warmth: read_section(folder, &mut problems),
         };

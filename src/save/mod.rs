@@ -249,6 +249,7 @@ mod tests {
         scene.execute(Plan::Gather(near(-20, -20, 20, 20)));
         scene.execute(Plan::Stock(near(2, 5, 5, 6)));
         scene.execute(Plan::Farm(near(-6, 4, -3, 6)));
+        scene.execute(Plan::Fish(near(8, 0, 12, 4)));
         scene.build_now(Plan::walls(near(3, -2, 7, 2)));
         scene.build_now(Plan::single(Structure::Door, (x + 3, z)));
         scene.build_now(Plan::single(Structure::Hearth, (x + 5, z)));

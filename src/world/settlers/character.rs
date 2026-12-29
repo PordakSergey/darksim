@@ -17,7 +17,7 @@ pub enum Skill {
     Chopping,
     Mining,
     Building,
-    /// Грядки и ягоды.
+    /// Всё, что кормит: грядки, ягоды и рыба.
     Farming,
 }
 
@@ -30,7 +30,9 @@ impl Skill {
             Job::Chop(_) => Some(Self::Chopping),
             Job::Mine(_) => Some(Self::Mining),
             Job::Build(_) => Some(Self::Building),
-            Job::Gather(_) | Job::Till(_) | Job::Sow(_) | Job::Harvest(_) => Some(Self::Farming),
+            Job::Gather(_) | Job::Fish(_) | Job::Till(_) | Job::Sow(_) | Job::Harvest(_) => {
+                Some(Self::Farming)
+            }
             Job::Fetch(_)
             | Job::Deliver(_)
             | Job::Haul(_)

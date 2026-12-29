@@ -9,7 +9,7 @@ use super::Skill;
 use crate::world::work::Job;
 
 /// Вид работы. При равном приоритете первой делают ту, что в `ALL` раньше, но
-/// из ягод, рубки и копания выбирают по расстоянию и умению.
+/// из ягод, рыбы, рубки и копания выбирают по расстоянию и умению.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub enum Duty {
     /// Носить дрова в очаги.
@@ -17,6 +17,7 @@ pub enum Duty {
     Build,
     Farm,
     Gather,
+    Fish,
     Chop,
     Mine,
     /// Носить на склад.
@@ -24,11 +25,12 @@ pub enum Duty {
 }
 
 impl Duty {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Hearth,
         Self::Build,
         Self::Farm,
         Self::Gather,
+        Self::Fish,
         Self::Chop,
         Self::Mine,
         Self::Haul,
@@ -44,6 +46,7 @@ impl Duty {
             Job::Deliver(_) | Job::Build(_) => &[Self::Build],
             Job::Till(_) | Job::Sow(_) | Job::Harvest(_) => &[Self::Farm],
             Job::Gather(_) => &[Self::Gather],
+            Job::Fish(_) => &[Self::Fish],
             Job::Chop(_) => &[Self::Chop],
             Job::Mine(_) => &[Self::Mine],
             Job::Haul(_) => &[Self::Haul],
@@ -56,7 +59,7 @@ impl Duty {
     pub fn skill(self) -> Option<Skill> {
         match self {
             Self::Build => Some(Skill::Building),
-            Self::Farm | Self::Gather => Some(Skill::Farming),
+            Self::Farm | Self::Gather | Self::Fish => Some(Skill::Farming),
             Self::Chop => Some(Skill::Chopping),
             Self::Mine => Some(Skill::Mining),
             Self::Hearth | Self::Haul => None,

@@ -87,6 +87,8 @@ pub enum Activity {
     Building,
     GoingToGather,
     Gathering,
+    GoingToFish,
+    Fishing,
     GoingToField,
     Tilling,
     Sowing,
@@ -213,6 +215,8 @@ impl Settler {
                 (Job::Build(_), true) => Activity::Building,
                 (Job::Gather(_), false) => Activity::GoingToGather,
                 (Job::Gather(_), true) => Activity::Gathering,
+                (Job::Fish(_), false) => Activity::GoingToFish,
+                (Job::Fish(_), true) => Activity::Fishing,
                 (Job::Till(_) | Job::Sow(_) | Job::Harvest(_), false) => Activity::GoingToField,
                 (Job::Till(_), true) => Activity::Tilling,
                 (Job::Sow(_), true) => Activity::Sowing,
@@ -254,6 +258,11 @@ impl Settler {
             self.job,
             Some(Job::Eat(_) | Job::Gather(_) | Job::Harvest(_))
         );
+        // Рыбак держит удочку, а улов у него на поясе.
+        let water = match self.job {
+            Some(Job::Fish(tile)) => Some(tile_center(tile.0, tile.1)),
+            _ => None,
+        };
         body::parts(&Pose {
             position: self.place(),
             facing: self.facing,
@@ -264,10 +273,12 @@ impl Settler {
                 Some(Job::Build(_)) => Some(MeshKind::SettlerHammer),
                 Some(Job::Mine(_)) => Some(MeshKind::SettlerPickaxe),
                 Some(Job::Till(_) | Job::Sow(_)) => Some(MeshKind::SettlerHoe),
+                Some(Job::Fish(_)) => Some(MeshKind::SettlerRod),
                 _ => None,
             },
             cloak: CLOAKS[self.number],
-            cargo: self.cargo.map(|pile| pile.item),
+            cargo: self.cargo.map(|pile| pile.item).filter(|_| water.is_none()),
+            water,
             swing: self.swing.filter(|_| !is_eating),
             eating: self.swing.filter(|_| is_eating),
             sleep: self.sleep,

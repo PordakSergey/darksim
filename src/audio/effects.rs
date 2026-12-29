@@ -17,6 +17,7 @@ pub enum Effect {
     Hoe,
     Rustle,
     Bite,
+    Splash,
     TreeFall,
     TreeThud,
     Crumble,
@@ -36,7 +37,7 @@ const fn band(low: f32, high: f32) -> Band {
 }
 
 impl Effect {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::StepGrass,
         Self::StepWood,
         Self::StepStone,
@@ -49,6 +50,7 @@ impl Effect {
         Self::Hoe,
         Self::Rustle,
         Self::Bite,
+        Self::Splash,
         Self::TreeFall,
         Self::TreeThud,
         Self::Crumble,
@@ -78,6 +80,7 @@ impl Effect {
             Sound::Hoe => Self::Hoe,
             Sound::Rustle => Self::Rustle,
             Sound::Bite => Self::Bite,
+            Sound::Splash => Self::Splash,
             Sound::TreeFall => Self::TreeFall,
             Sound::TreeThud => Self::TreeThud,
             Sound::Crumble => Self::Crumble,
@@ -86,7 +89,7 @@ impl Effect {
             Sound::Door => Self::Door,
             Sound::PutDown(Item::Logs) => Self::PutWood,
             Sound::PutDown(Item::Stone) => Self::PutStone,
-            Sound::PutDown(Item::Berries | Item::Turnips) => Self::PutFood,
+            Sound::PutDown(Item::Berries | Item::Turnips | Item::Fish) => Self::PutFood,
         }
     }
 
@@ -110,6 +113,7 @@ impl Effect {
             Self::StepGrass | Self::StepSnow => 0.08,
             Self::StepWood | Self::StepStone | Self::StepWater => 0.11,
             Self::Rustle | Self::Bite => 0.30,
+            Self::Splash => 0.22,
             Self::Hoe | Self::PutFood => 0.42,
             Self::PutWood | Self::PutStone | Self::Door => 0.45,
             Self::HammerWood | Self::HammerStone => 0.55,
@@ -228,6 +232,15 @@ impl Effect {
             Self::Bite => {
                 track.crunch(rng, 0.0, 0.05, 26, band(900.0, 4200.0 * k), 0.9);
                 track.crunch(rng, 0.17, 0.08, 18, band(600.0, 2600.0), 0.5);
+            }
+            Self::Splash => {
+                // Негромкий бульк: грузило уходит под воду, вслед пузырьки.
+                track.burst(rng, 0.0, band(400.0, 3000.0 * k), 0.7, 0.006, 0.035);
+                track.burst(rng, 0.05, band(900.0, 4200.0), 0.25, 0.030, 0.060);
+                for at in [0.03, 0.09, 0.17] {
+                    let pitch = rng.range(380.0, 760.0);
+                    track.ring(at, &[(pitch, 0.40, 0.020)]);
+                }
             }
             Self::TreeFall => {
                 // Рвутся волокна: сухой треск вразнобой. Только шум, без призвука:
@@ -359,7 +372,7 @@ impl Effect {
         match self {
             Self::StepWood | Self::StepStone | Self::Click => 0.25,
             Self::StepGrass | Self::StepSnow | Self::HammerWood | Self::HammerStone => 0.35,
-            Self::StepWater => 0.40,
+            Self::StepWater | Self::Splash => 0.40,
             Self::Axe | Self::Pickaxe | Self::Hoe | Self::Bite => 0.45,
             Self::Rustle | Self::PutWood | Self::PutStone | Self::PutFood => 0.45,
             Self::BuiltWood | Self::BuiltStone | Self::Accept | Self::Refuse => 0.55,

@@ -28,18 +28,26 @@ pub enum Item {
     /// Порции ягод.
     Berries,
     Turnips,
+    Fish,
     /// Колотый камень из скалы.
     Stone,
 }
 
 impl Item {
-    pub const ALL: [Self; 4] = [Self::Logs, Self::Stone, Self::Berries, Self::Turnips];
+    pub const ALL: [Self; 5] = [
+        Self::Logs,
+        Self::Stone,
+        Self::Berries,
+        Self::Turnips,
+        Self::Fish,
+    ];
 
     /// Сколько сытости даёт одна штука, в процентах. `None`, если это не еда.
     pub fn food_percent(self, config: &Config) -> Option<u32> {
         match self {
             Self::Berries => Some(config.hunger.berries.food_percent),
             Self::Turnips => Some(config.farming.food_percent),
+            Self::Fish => Some(config.fishing.food_percent),
             Self::Logs | Self::Stone => None,
         }
     }
@@ -49,6 +57,7 @@ impl Item {
             Self::Logs => MeshKind::LogPile,
             Self::Berries => MeshKind::BerryBasket,
             Self::Turnips => MeshKind::TurnipCrate,
+            Self::Fish => MeshKind::FishTray,
             Self::Stone => MeshKind::StonePile,
         }
     }

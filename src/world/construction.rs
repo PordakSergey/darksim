@@ -35,6 +35,8 @@ pub enum Plan {
     Stock(Area),
     /// Сделать область грядками или перестать.
     Farm(Area),
+    /// Ловить здесь рыбу или перестать.
+    Fish(Area),
 }
 
 /// Короткая запись для тестов.
@@ -92,6 +94,7 @@ impl Scene {
             Plan::Gather(area) => self.bushes.toggle_marks(area),
             Plan::Stock(area) => self.toggle_stock(area),
             Plan::Farm(area) => self.toggle_fields(area),
+            Plan::Fish(area) => self.toggle_fishing(area),
         }
     }
 
@@ -321,19 +324,18 @@ impl Scene {
                 .collect(),
             // Скалы красит шейдер, прямо по неровной поверхности (`cover_mask`).
             Some(Plan::Mine(_)) => Vec::new(),
-            Some(plan @ (Plan::Stock(area) | Plan::Farm(area))) => {
-                let is_stock = matches!(plan, Plan::Stock(_));
-                let changes = if is_stock {
-                    self.stock_changes(area)
-                } else {
-                    self.field_changes(area)
+            Some(plan @ (Plan::Stock(area) | Plan::Farm(area) | Plan::Fish(area))) => {
+                let changes = match plan {
+                    Plan::Stock(_) => self.stock_changes(area),
+                    Plan::Farm(_) => self.field_changes(area),
+                    _ => self.fishing_changes(area),
                 };
                 let changes = changes.into_iter();
                 let mark = |tile| {
-                    let is_zone = if is_stock {
-                        self.stockpile().contains(tile)
-                    } else {
-                        self.fields().get(tile).is_some()
+                    let is_zone = match plan {
+                        Plan::Stock(_) => self.stockpile().contains(tile),
+                        Plan::Farm(_) => self.fields().get(tile).is_some(),
+                        _ => self.fishery().contains(tile),
                     };
                     if is_zone {
                         Mark::Forbidden

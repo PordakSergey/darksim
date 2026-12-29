@@ -51,6 +51,9 @@ pub const CHIMNEY: &[u8] = include_bytes!("../../assets/models/chimney.glb");
 pub const STONE_CHIMNEY: &[u8] = include_bytes!("../../assets/models/stone_chimney.glb");
 pub const STONE_FLOOR_QUARTER: &[u8] =
     include_bytes!("../../assets/models/stone_floor_quarter.glb");
+pub const SETTLER_ROD: &[u8] = include_bytes!("../../assets/models/settler_rod.glb");
+pub const FISHING_FLOAT: &[u8] = include_bytes!("../../assets/models/fishing_float.glb");
+pub const FISH_TRAY: &[u8] = include_bytes!("../../assets/models/fish_tray.glb");
 pub const SETTLER_BODY: &[u8] = include_bytes!("../../assets/models/settler_body.glb");
 pub const SETTLER_CLOAK: &[u8] = include_bytes!("../../assets/models/settler_cloak.glb");
 pub const SETTLER_ARM: &[u8] = include_bytes!("../../assets/models/settler_arm.glb");

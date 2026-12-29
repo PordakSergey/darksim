@@ -9,6 +9,7 @@ import math
 import sys
 from pathlib import Path
 
+import bmesh
 from mathutils import Matrix, Vector
 
 # Blender не ищет модули рядом со скриптом, подсказываем ему папку.
@@ -101,4 +102,36 @@ def stone_pile():
     return b.finish()
 
 
-run("items", [log_pile, berry_basket, stone_pile])
+def fish(b, center, turn):
+    """Рыба вдоль X: тёмная спина, светлое брюхо, хвост лопаткой."""
+    spin = Matrix.Rotation(turn, 3, "Z")
+    # Сечения от носа к хвосту: место, полувысота, полуширина.
+    rings = []
+    for x, high, wide in ((0.150, 0.014, 0.010), (0.085, 0.040, 0.026), (0.000, 0.046, 0.030),
+                          (-0.090, 0.024, 0.016), (-0.130, 0.012, 0.007)):
+        rings.append([b.bm.verts.new(center + spin @ Vector((x, y * high, z * wide)))
+                      for y, z in ((1, 0.2), (0.3, 1), (-0.6, 0.8), (-1, 0), (0, -1))])
+    for near, far in zip(rings, rings[1:]):
+        for k in range(5):
+            n = (k + 1) % 5
+            b.face((near[k], near[n], far[n], far[k]), "fish_belly" if k in (1, 2) else "fish")
+    b.face(list(reversed(rings[0])), "fish")
+    b.face(rings[-1], "fish")
+    b.box(center + spin @ Vector((-0.160, 0, 0)), (0.060, 0.085, 0.010), "fish", spin, 0.006)
+
+
+def fish_tray():
+    """Низкий лоток с уловом: рыбы лежат на боку, чтобы их было видно сверху."""
+    b = ItemBuilder("fish_tray", 14)
+    b.box((0, 0, 0.02), (0.50, 0.38, 0.03), "timber")
+    for side in (-1, 1):
+        b.box((0, side * 0.195, 0.065), (0.54, 0.024, 0.090), "planks", None, 0.003)
+        b.box((side * 0.255, 0, 0.065), (0.024, 0.38, 0.090), "planks_dark", None, 0.003)
+    for x, y, z, turn in ((0.02, -0.120, 0.075, 0.10), (-0.01, -0.010, 0.080, 3.25),
+                          (0.01, 0.110, 0.075, -0.12), (0.00, 0.045, 0.125, 0.45)):
+        fish(b, Vector((x, y, z)), turn)
+    bmesh.ops.recalc_face_normals(b.bm, faces=b.bm.faces[:])
+    return b.finish()
+
+
+run("items", [log_pile, berry_basket, stone_pile, fish_tray])

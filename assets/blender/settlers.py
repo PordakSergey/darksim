@@ -144,10 +144,31 @@ def settler_hoe():
     return b.finish()
 
 
+def settler_rod():
+    """Удочка: в опущенной руке смотрит вперёд, а в вытянутой вверх.
+
+    Где её конец, записано в игре: `ROD_TIP` в `src/world/settlers/body.rs`.
+    """
+    b = BodyBuilder("settler_rod", 6)
+    way = Vector((0, -0.8095, -0.58))
+    b.beam(way * -0.10, way * 0.20, 0.026, "timber")
+    b.tube([way * 0.15, way * 0.60, way * 1.02, way * 1.05], [0.018, 0.015, 0.011], 4, "log_bark")
+    return b.finish()
+
+
+def fishing_float():
+    """Поплавок: красный верх, светлый низ, середина на уровне воды."""
+    b = BodyBuilder("fishing_float", 7)
+    b.rings([(-0.045, 0.012, 0), (-0.015, 0.036, 0), (0.010, 0.038, 0)], 6, "fish_belly", 1.0)
+    b.rings([(0.010, 0.038, 0), (0.035, 0.028, 0), (0.050, 0.008, 0), (0.090, 0.006, 0)], 6,
+            "float_red", 1.0)
+    return b.finish()
+
+
 def sample():
     """Для картинки: собирает фигуру стоя, на ходу и со спины."""
     scene = bpy.context.scene.collection
-    parts = {name: bpy.data.objects[name] for name in ("settler_body", "settler_cloak", "settler_arm", "settler_leg", "settler_axe", "settler_hammer", "settler_pickaxe", "settler_hoe")}
+    parts = {name: bpy.data.objects[name] for name in ("settler_body", "settler_cloak", "settler_arm", "settler_leg", "settler_axe", "settler_hammer", "settler_pickaxe", "settler_hoe", "settler_rod", "fishing_float")}
     for x, turn, swing in ((-0.75, 0.0, 0.0), (0.0, 0.6, 0.55), (0.75, 3.6, -0.4)):
         base = Matrix.Translation((x, -4.0, 2.32)) @ Matrix.Rotation(turn, 4, "Z")
         pieces = [("settler_body", Matrix.Identity(4)), ("settler_cloak", Matrix.Identity(4))]
@@ -168,4 +189,4 @@ def sample():
         part.hide_render = True
 
 
-run("settlers", [settler_body, settler_cloak, settler_arm, settler_leg, settler_axe, settler_hammer, settler_pickaxe, settler_hoe], sample)
+run("settlers", [settler_body, settler_cloak, settler_arm, settler_leg, settler_axe, settler_hammer, settler_pickaxe, settler_hoe, settler_rod, fishing_float], sample)

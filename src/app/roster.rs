@@ -6,13 +6,14 @@ use super::activity_name;
 use crate::{
     config::Config,
     ui::{Look, Rect, Widget},
-    world::{Needs, Scene, SettlerId},
+    world::{Item, Needs, Scene, SettlerId},
 };
 
 /// Сколько букв помещается в строке: самое длинное имя и самое длинное занятие.
 const LETTERS: usize = 30;
-/// Сколько строк сверху занимает панель с древесиной.
-const TOP: f32 = 7.0;
+/// Сколько строк сверху занимает панель запасов: дата, по строке на предмет и
+/// отступы.
+const TOP: f32 = Item::ALL.len() as f32 + 3.0;
 
 /// Строка поселенца с номером `index`.
 fn place(index: usize, cell: Vec2, screen: Vec2) -> Rect {

@@ -1035,6 +1035,8 @@ fn activity_name(activity: Activity) -> &'static str {
         Activity::Building => "строит",
         Activity::GoingToGather => "идёт собирать ягоды",
         Activity::Gathering => "собирает ягоды",
+        Activity::GoingToFish => "идёт рыбачить",
+        Activity::Fishing => "рыбачит",
         Activity::GoingToField => "идёт на грядки",
         Activity::Tilling => "копает грядку",
         Activity::Sowing => "сеет репу",

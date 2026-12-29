@@ -11,6 +11,7 @@ pub fn item_name(item: Item) -> &'static str {
         Item::Logs => "брёвна",
         Item::Berries => "ягоды",
         Item::Turnips => "репа",
+        Item::Fish => "рыба",
         Item::Stone => "камень",
     }
 }
@@ -94,6 +95,15 @@ pub fn describe(scene: &Scene) -> Option<(&'static str, Vec<String>)> {
             }
             if let Some(crop) = scene.fields().get(tile) {
                 return Some(("грядка", field_lines(scene, tile, crop)));
+            }
+            if scene.fishery().contains(tile) {
+                let state = if scene.fishery().has_fish(tile) {
+                    "Рыба есть".to_owned()
+                } else {
+                    let hours = scene.fishery().returns_in(tile).ceil();
+                    format!("Рыба вернётся через {hours:.0} ч, в мороз позже")
+                };
+                return Some(("место для рыбалки", vec![state]));
             }
             let room = scene.structures().room_at(tile)?;
             Some(("комната", room_lines(scene, room)))

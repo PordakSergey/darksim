@@ -116,7 +116,8 @@ impl Scene {
     }
 
     /// Приказывает выбранному поселенцу идти в клетку, а если там скала,
-    /// дерево, спелый куст или кровать, то копать, рубить, поесть или лечь. `None`, если
+    /// вода у берега, дерево, спелый куст или кровать, то копать, рыбачить,
+    /// рубить, поесть или лечь. `None`, если
     /// никто не выбран, `Some(false)`, если туда не дойти.
     pub fn order_selected(&mut self, goal: TilePos) -> Option<bool> {
         let Some(Selection::Settler(SettlerId(index))) = self.selection else {
@@ -126,6 +127,9 @@ impl Scene {
         let others = Others::new(&settlers, index);
         let accepted = settlers.get_mut(index).map(|settler| {
             if let Some(accepted) = self.assign_rock(settler, goal) {
+                return accepted;
+            }
+            if let Some(accepted) = self.assign_fishing(settler, goal) {
                 return accepted;
             }
             if self.work.has_tree(goal) {
