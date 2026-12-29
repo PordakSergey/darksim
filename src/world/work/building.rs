@@ -7,7 +7,7 @@ use crate::world::{
     items::{Item, Pile},
     map::tile_center,
     scene::Scene,
-    settlers::Settler,
+    settlers::{Duty, Settler},
 };
 
 /// На каком расстоянии от середины клетки удобно строить, метры. Больше
@@ -87,12 +87,15 @@ impl Scene {
         if settler.tile() == tile
             && let Some(Pile { item, .. }) = self.piles.get(tile)
         {
-            let firewood = if item == Item::Logs {
-                self.missing_firewood()
-            } else {
-                0
-            };
-            let wanted = (self.missing(item) + firewood).min(self.carry_limit(settler));
+            // Берёт столько, сколько сам и отнесёт.
+            let mut wanted = 0;
+            if settler.duties.does(Duty::Build) {
+                wanted += self.missing(item);
+            }
+            if item == Item::Logs && settler.duties.does(Duty::Hearth) {
+                wanted += self.missing_firewood();
+            }
+            let wanted = wanted.min(self.carry_limit(settler));
             settler.pick_up(item, self.piles.take(tile, item, wanted));
         }
         settler.stop_job();

@@ -2,6 +2,7 @@
 
 mod body;
 mod character;
+mod duties;
 mod path;
 
 use std::collections::VecDeque;
@@ -24,6 +25,7 @@ use crate::config::{SettlersConfig, SkillsConfig, Wander};
 use body::Pose;
 
 pub use character::{Character, MASTER, Skill, Trait};
+pub use duties::{Duties, Duty, LOWEST};
 pub use path::find as find_path;
 
 /// Радианы в секунду.
@@ -117,6 +119,9 @@ pub struct Settler {
     /// `None` у ничем не примечательного и в старых сохранениях.
     #[serde(default)]
     character: Option<Character>,
+    /// За какую работу берётся сначала.
+    #[serde(default)]
+    pub duties: Duties,
     /// С какой скоростью ходит и работает: 1 обычная. Голодный и уставший медленнее.
     pub vigor: f32,
     /// Быстрее или медленнее обычного ходит по своей природе.
@@ -157,6 +162,7 @@ impl Settler {
             vigor: 1.0,
             legs: ordinary(),
             character: None,
+            duties: Duties::default(),
             sleep: None,
             position: flat(tile_center(tile.0, tile.1)),
             height,

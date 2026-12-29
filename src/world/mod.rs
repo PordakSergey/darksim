@@ -42,7 +42,7 @@ pub use picking::Ray;
 pub use random::random;
 pub use scene::{Mark, MeshKind, Object, RoofView, Scene, Selection};
 pub use seasons::{Date, Season};
-pub use settlers::{Activity, MASTER, NAMES, Settler, SettlerId, Skill, Trait};
+pub use settlers::{Activity, Duty, MASTER, NAMES, Settler, SettlerId, Skill, Trait};
 pub use sky::Sky;
 pub use sounds::{Sound, SoundEvent, Surface};
 pub use structures::{Design, MASK_SIZE, Material, RoofGroup, Room, Structure};

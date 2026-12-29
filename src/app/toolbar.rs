@@ -79,6 +79,8 @@ pub enum Press {
     Category(Category),
     Tool(Tool),
     Material(Material),
+    /// Таблица приоритетов.
+    Duties,
 }
 
 /// Всё, от чего зависит вид панели.
@@ -101,12 +103,28 @@ pub struct Toolbar {
     pub open: Option<Category>,
     /// Из чего строить. Выбор общий для всех построек и запоминается.
     pub material: Material,
+    /// Открыта ли таблица приоритетов. Вместе с категорией не бывает.
+    pub is_table_open: bool,
 }
 
 impl Toolbar {
     /// Открывает категорию, а если она уже открыта, закрывает.
     pub fn toggle(&mut self, category: Category) {
         self.open = (self.open != Some(category)).then_some(category);
+        self.is_table_open = false;
+    }
+
+    /// Открывает или закрывает таблицу приоритетов.
+    pub fn toggle_table(&mut self) {
+        self.is_table_open = !self.is_table_open;
+        self.open = None;
+    }
+
+    /// Верхний край кнопок.
+    pub fn top(&self, cell: Vec2, screen: Vec2) -> f32 {
+        let places = self.places(cell, screen);
+        let tops = places.iter().map(|(_, rect)| rect.min.y);
+        tops.fold(screen.y, f32::min)
     }
 
     /// Инструмент по цифре. Пока ничего не открыто, цифры относятся
@@ -132,6 +150,7 @@ impl Toolbar {
         self.open = CATEGORIES
             .into_iter()
             .find(|category| category.tools().contains(&tool));
+        self.is_table_open = false;
     }
 
     /// Что под курсором.
@@ -172,6 +191,7 @@ impl Toolbar {
                     Press::Category(category) => self.open == Some(category),
                     Press::Tool(tool) => active == Some(tool),
                     Press::Material(material) => self.material == material,
+                    Press::Duties => self.is_table_open,
                 };
                 let look = if is_active {
                     Look::Active
@@ -189,7 +209,7 @@ impl Toolbar {
                 }
             })
             .collect();
-        widgets.extend(self.hint_widget(&places, hovered, view));
+        widgets.extend(self.hint_widget(hovered, view));
         widgets
     }
 
@@ -198,6 +218,7 @@ impl Toolbar {
             Press::Category(category) => {
                 (category.hotkey().1.to_owned(), category.name().to_owned())
             }
+            Press::Duties => ("P".to_owned(), "Работы".to_owned()),
             Press::Tool(tool) => {
                 let tools = self.open.map_or(&[][..], Category::tools);
                 let number = tools.iter().position(|&other| other == tool);
@@ -217,12 +238,7 @@ impl Toolbar {
     }
 
     /// Строка над кнопками: что делает инструмент под курсором или выбранный.
-    fn hint_widget(
-        &self,
-        places: &[(Press, Rect)],
-        hovered: Option<Press>,
-        view: &View,
-    ) -> Option<Widget> {
+    fn hint_widget(&self, hovered: Option<Press>, view: &View) -> Option<Widget> {
         let open = self.open?;
         let (cell, screen) = (view.cell, view.screen);
         let tool = match hovered {
@@ -239,10 +255,7 @@ impl Toolbar {
             .clone()
             .filter(|_| hovered.is_none())
             .unwrap_or_else(hint);
-        let top = places
-            .iter()
-            .map(|(_, rect)| rect.min.y)
-            .fold(screen.y, f32::min);
+        let top = self.top(cell, screen);
         let size = Vec2::new((text.chars().count() + 2) as f32, 1.4) * cell;
         let size = size.round();
         Some(Widget {
@@ -263,7 +276,8 @@ impl Toolbar {
     fn places(&self, cell: Vec2, screen: Vec2) -> Vec<(Press, Rect)> {
         let mut bottom = screen.y - gap(cell);
         let mut places = Vec::new();
-        let categories: Vec<Press> = CATEGORIES.map(Press::Category).to_vec();
+        let mut categories: Vec<Press> = CATEGORIES.map(Press::Category).to_vec();
+        categories.push(Press::Duties);
         self.add_rows(&mut places, &mut bottom, &categories, cell, screen);
         if let Some(open) = self.open {
             let tools: Vec<Press> = open.tools().iter().copied().map(Press::Tool).collect();
@@ -340,7 +354,8 @@ mod tests {
                 let toolbar = opened(category);
                 let places = toolbar.places(CELL, screen);
                 let materials = if category == Category::Build { 2 } else { 0 };
-                let count = CATEGORIES.len() + category.tools().len() + materials;
+                // Ещё одна кнопка открывает таблицу приоритетов.
+                let count = CATEGORIES.len() + 1 + category.tools().len() + materials;
                 assert_eq!(places.len(), count);
                 for &(press, rect) in &places {
                     let center = rect.min + rect.size / 2.0;
@@ -368,7 +383,10 @@ mod tests {
         assert_eq!(toolbar.tool_for_key(KeyCode::Digit7), None);
         toolbar.toggle(Category::Orders);
         assert_eq!(toolbar.open, None, "второе нажатие закрывает");
+        toolbar.toggle_table();
+        assert!(toolbar.is_table_open);
         toolbar.show(Tool::Demolish);
+        assert!(!toolbar.is_table_open, "таблица уступает место категории");
         assert_eq!(toolbar.open, Some(Category::Orders));
     }
 

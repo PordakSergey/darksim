@@ -20,7 +20,7 @@ use super::{
     blueprints::Site,
     items::{Item, Pile},
     scene::{ObjectId, Scene},
-    settlers::{Settler, Skill, Trait, find_path},
+    settlers::{Duty, LOWEST, Settler, SettlerId, Skill, Trait, find_path},
 };
 use chopping::FallingTree;
 
@@ -239,9 +239,8 @@ impl Scene {
         }
     }
 
-    /// Находит дело свободному поселенцу. Еда, тепло и сон важнее работы. Дрова для
-    /// очага важнее стройки, стройка важнее
-    /// грядок, грядки важнее рубки, сбора и копания, а на склад носят, когда больше делать нечего.
+    /// Находит дело свободному поселенцу. Еда, тепло и сон важнее работы, а
+    /// порядок работ задаёт игрок (см. `Duties`).
     fn find_job(&mut self, settler: &mut Settler, others: &Others, dt: f32) {
         if !settler.is_ready_for_job(dt) {
             return;
@@ -252,10 +251,7 @@ impl Scene {
             settler.start_job(job, path);
             return;
         }
-        let work = self
-            .find_refueling_job(settler, others)
-            .or_else(|| self.find_building_job(settler, others));
-        if let Some((job, path)) = work {
+        if let Some((job, path)) = self.find_work(settler, others) {
             settler.start_job(job, path);
             return;
         }
@@ -267,18 +263,58 @@ impl Scene {
             // Склада нет или он полон: кладёт на землю.
             self.drop_items(settler.tile(), cargo.item, cargo.count);
             settler.put_down(cargo.count);
+            if let Some((job, path)) = self.find_work(settler, others) {
+                settler.start_job(job, path);
+                return;
+            }
         }
-        // Грядки раньше рубки: созревшее может замёрзнуть.
-        if let Some((job, path)) = self.find_farming_job(settler, others) {
-            settler.start_job(job, path);
-            return;
+        settler.postpone_job_search(SEARCH_PAUSE);
+    }
+
+    /// Самая важная для этого поселенца работа. При равных приоритетах дрова
+    /// важнее стройки, стройка важнее грядок, а грядки важнее рубки, сбора ягод
+    /// и копания: созревшее может замёрзнуть. На склад носят в последнюю очередь.
+    fn find_work(&self, settler: &Settler, others: &Others) -> Option<(Job, Vec<TilePos>)> {
+        (1..=LOWEST).find_map(|level| {
+            let does = |duty| settler.duties.priority(duty) == Some(level);
+            let fuel = || self.find_refueling_job(settler, others);
+            let build = || self.find_building_job(settler, others);
+            let carrying = does(Duty::Hearth).then(fuel).flatten();
+            let carrying = carrying.or_else(|| does(Duty::Build).then(build).flatten());
+            // Остальное делают с пустыми руками.
+            if carrying.is_some() || settler.cargo().is_some() {
+                return carrying;
+            }
+            let farm = || self.find_farming_job(settler, others);
+            let haul = || self.find_hauling_job(settler, others);
+            let found = does(Duty::Farm).then(farm).flatten();
+            found
+                .or_else(|| self.find_marked_job(settler, others, does))
+                .or_else(|| does(Duty::Haul).then(haul).flatten())
+        })
+    }
+
+    /// То, что игрок пометил: деревья, кусты и скалы. `does`: что из этого
+    /// сейчас искать.
+    fn find_marked_job(
+        &self,
+        settler: &Settler,
+        others: &Others,
+        does: impl Fn(Duty) -> bool,
+    ) -> Option<(Job, Vec<TilePos>)> {
+        let mut places: Vec<(TilePos, Job)> = Vec::new();
+        if does(Duty::Chop) {
+            let trees = self.work.marked.iter();
+            places.extend(trees.map(|&tile| (tile, Job::Chop(tile))));
         }
-        let trees = self.work.marked.iter();
-        let trees = trees.map(|&tile| (tile, Job::Chop(tile)));
-        let places = trees
-            .chain(self.gathering_places())
-            .chain(self.mining_places());
+        if does(Duty::Gather) {
+            places.extend(self.gathering_places());
+        }
+        if does(Duty::Mine) {
+            places.extend(self.mining_places());
+        }
         let free = places
+            .into_iter()
             .filter(|&(tile, job)| !others.has_taken(job) && !others.has_taken(Job::Eat(tile)));
         // Каждый тянется к тому, что умеет лучше.
         let character = settler.character();
@@ -286,13 +322,28 @@ impl Scene {
             let speed = Skill::of(*job).map(|s| character.work_speed(s, &self.config.skills));
             speed.unwrap_or(1.0).powi(2)
         };
-        let found = self.most_suitable(settler, free, appeal, |tile| {
+        self.most_suitable(settler, free, appeal, |tile| {
             self.path_beside(settler, tile, SEARCH_LIMIT)
-        });
-        match found.or_else(|| self.find_hauling_job(settler, others)) {
-            Some((job, path)) => settler.start_job(job, path),
-            None => settler.postpone_job_search(SEARCH_PAUSE),
+        })
+    }
+
+    /// Меняет приоритет работы: `step` 1 важнее, -1 менее важно. Начатое дело
+    /// бросает, только если за него больше не берётся.
+    pub fn change_duty(&mut self, SettlerId(index): SettlerId, duty: Duty, step: i32) {
+        let Some(settler) = self.settlers.get_mut(index) else {
+            return;
+        };
+        let job = settler.job();
+        let is_allowed = |settler: &Settler| job.is_none_or(|job| settler.duties.allow(job));
+        // Порученное приказом могло быть не в его обязанностях и раньше: щелчок по
+        // другой работе такое дело не отменяет.
+        let was_allowed = is_allowed(settler);
+        settler.duties.change(duty, step);
+        if was_allowed && !is_allowed(settler) {
+            settler.stop_job();
         }
+        // Пусть поищет новое дело сразу, а не через полторы секунды.
+        settler.postpone_job_search(0.0);
     }
 
     /// Выбирает ближайшее место, до которого можно дойти. `path` ищет дорогу.
@@ -513,5 +564,54 @@ mod tests {
         }
         chosen.dedup();
         assert!(chosen.len() > 1, "выбирают разное");
+    }
+
+    /// Делает работу ненужной поселенцу: три щелчка от обычного приоритета.
+    fn forbid(scene: &mut Scene, duty: Duty) {
+        for _ in 0..3 {
+            scene.change_duty(SettlerId(0), duty, 1);
+        }
+        assert!(!scene.settlers[0].duties.does(duty));
+    }
+
+    #[test]
+    fn forbidden_work_is_dropped_and_not_taken_again() {
+        let mut scene = forest(&[(64, 60)]);
+        mark(&mut scene, (64, 60), (64, 60));
+        scene.update_settlers(0.1);
+        assert_eq!(scene.settlers[0].job(), Some(Job::Chop((64, 60))));
+        forbid(&mut scene, Duty::Chop);
+        assert_eq!(scene.settlers[0].job(), None);
+        for _ in 0..100 {
+            scene.update_settlers(0.1);
+            assert_eq!(scene.settlers[0].job(), None);
+        }
+        // Прямой приказ игрока важнее таблицы.
+        scene.selection = Some(crate::world::scene::Selection::Settler(SettlerId(0)));
+        assert_eq!(scene.order_selected((64, 60)), Some(true));
+        scene.change_duty(SettlerId(0), Duty::Mine, 1);
+        scene.update_settlers(0.1);
+        assert_eq!(scene.settlers[0].job(), Some(Job::Chop((64, 60))));
+    }
+
+    #[test]
+    fn important_work_goes_first() {
+        let start = |change: &dyn Fn(&mut Scene)| {
+            let mut scene = forest(&[(66, 60)]);
+            mark(&mut scene, (66, 60), (66, 60));
+            // Грядка рядом, и обычно она важнее рубки.
+            let field = (58, 60);
+            scene.execute(Plan::Farm(Area::between(field, field)));
+            change(&mut scene);
+            scene.update_settlers(0.1);
+            scene.settlers[0].job()
+        };
+        assert_eq!(start(&|_| {}), Some(Job::Till((58, 60))));
+        let chop = Some(Job::Chop((66, 60)));
+        assert_eq!(start(&|s| s.change_duty(SettlerId(0), Duty::Chop, 1)), chop);
+        assert_eq!(
+            start(&|s| s.change_duty(SettlerId(0), Duty::Farm, -1)),
+            chop
+        );
     }
 }

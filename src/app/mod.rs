@@ -5,6 +5,7 @@
 
 mod build_tool;
 mod debug_info;
+mod duty_table;
 mod input;
 mod menu;
 mod roster;
@@ -252,6 +253,10 @@ impl App {
         let mut stock = Panel::plain(&format!("{}\n{}", self.date_text(), self.stock_text()));
         stock.anchor = Anchor::TopRight;
         let mut panels = vec![stock];
+        // Таблица занимает это же место.
+        if self.toolbar.is_table_open {
+            return panels;
+        }
         if let Some(settler) = self.scene.selected_settler() {
             panels.push(settler_info::panel(settler, &self.scene.config));
         }
@@ -343,6 +348,7 @@ impl App {
         }
         self.notice = None;
         self.toolbar.open = None;
+        self.toolbar.is_table_open = false;
         self.select_tool(None);
         self.title = Some(Title::new(&self.scene, &self.camera, true));
         self.menu = Some(Menu::title(&self.saves));
@@ -464,7 +470,31 @@ impl App {
             screen,
         });
         widgets.extend(roster::widgets(&self.scene, cursor, cell, screen));
+        if let Some(table) = self.duty_table() {
+            widgets.extend(table.widgets(&self.scene, cursor));
+        }
         widgets
+    }
+
+    /// Где стоит таблица приоритетов. `None`, если она закрыта.
+    fn duty_table(&self) -> Option<duty_table::Layout> {
+        let (cell, screen) = self.ui_metrics()?;
+        self.toolbar.is_table_open.then(|| duty_table::Layout {
+            cell,
+            screen,
+            bottom: self.toolbar.top(cell, screen),
+        })
+    }
+
+    /// Щелчок по таблице: `step` 1 делает работу важнее, -1 наоборот.
+    /// Возвращает `false`, если курсор не над клеткой.
+    fn press_table(&mut self, step: i32) -> bool {
+        let pressed = self.input.cursor.zip(self.duty_table());
+        let pressed = pressed.and_then(|(cursor, table)| table.press_at(&self.scene, cursor));
+        if let Some((id, duty)) = pressed {
+            self.scene.change_duty(id, duty, step);
+        }
+        pressed.is_some()
     }
 
     /// Наводит камеру на только что выбранного поселенца.
@@ -551,12 +581,18 @@ impl App {
         };
         self.toolbar.covers(cursor, cell, screen)
             || roster::press_at(&self.scene, cursor, cell, screen).is_some()
+            || self
+                .duty_table()
+                .is_some_and(|table| table.covers(&self.scene, cursor))
     }
 
     fn press_ui(&mut self) {
         let (Some(cursor), Some((cell, screen))) = (self.input.cursor, self.ui_metrics()) else {
             return;
         };
+        if self.press_table(1) {
+            return;
+        }
         if let Some(id) = roster::press_at(&self.scene, cursor, cell, screen) {
             self.select_tool(None);
             let place = self.scene.select_settler(id);
@@ -565,6 +601,7 @@ impl App {
         }
         match self.toolbar.press_at(cursor, cell, screen) {
             Some(Press::Category(category)) => self.toggle_category(category),
+            Some(Press::Duties) => self.toggle_table(),
             Some(Press::Material(material)) => self.toolbar.material = material,
             // Повторное нажатие на выбранный инструмент убирает его.
             Some(Press::Tool(tool)) => {
@@ -573,6 +610,14 @@ impl App {
             }
             None => {}
         }
+    }
+
+    fn toggle_table(&mut self) {
+        // Инструмент убираем, а выбранного поселенца нет.
+        if self.build_tool.is_some() {
+            self.select_tool(None);
+        }
+        self.toolbar.toggle_table();
     }
 
     fn toggle_category(&mut self, category: Category) {
@@ -680,6 +725,8 @@ impl App {
             self.set_rotating(false);
         } else if pressed && self.build_tool.is_some() {
             self.select_tool(None);
+        } else if pressed && self.press_table(-1) {
+            self.audio.play(Effect::Click);
         } else if pressed
             && !self.is_cursor_on_ui()
             && let Some(ray) = self.cursor_ray()
@@ -738,6 +785,8 @@ impl App {
                 }
             }
             KeyCode::Escape if self.toolbar.open.is_some() => self.toolbar.open = None,
+            KeyCode::Escape if self.toolbar.is_table_open => self.toggle_table(),
+            KeyCode::KeyP => self.toggle_table(),
             KeyCode::Escape => {
                 self.menu = Some(Menu::pause(&self.saves));
                 self.input.release_all();

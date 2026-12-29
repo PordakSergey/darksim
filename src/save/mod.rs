@@ -237,7 +237,7 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{Area, Plan, Structure};
+    use crate::world::{Area, Duty, Plan, SettlerId, Structure};
 
     /// Мир, в котором происходит всё сразу.
     fn busy_world() -> Scene {
@@ -255,6 +255,8 @@ mod tests {
         scene.build_now(Plan::roof(near(5, -3, 7, 1)));
         scene.execute(Plan::roof(near(8, -3, 9, 1)));
         scene.execute(Plan::floor(near(6, -2, 8, 0)).in_stone());
+        scene.change_duty(SettlerId(0), Duty::Mine, 1);
+        scene.change_duty(SettlerId(1), Duty::Build, -1);
         advance(&mut scene, 150);
         scene
     }
