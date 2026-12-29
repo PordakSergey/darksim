@@ -21,7 +21,7 @@ float away_from_fire(vec2 place) {
         for (int x = -1; x <= 1; x++) {
             ivec2 tile = clamp(here + ivec2(x, z), ivec2(0), size - 1);
             float value = texelFetch(cover_map, tile, 0).r * 255.0;
-            if (abs(value - 50.0) < 1.0) {
+            if (abs(value - 240.0) < 1.0) {
                 float distance = distance(place, vec2(tile - size / 2) + 0.5);
                 away = min(away, smoothstep(0.55, 1.15, distance + 0.35 * noise(place * 4.0)));
             }
@@ -31,13 +31,17 @@ float away_from_fire(vec2 place) {
 }
 
 // Какая доля поверхности под снегом. `steep`: на каком наклоне он ещё лежит.
-float snow_cover(vec3 position, vec3 normal, float steep) {
+float snow_cover(vec3 position, vec3 normal, float steep, bool is_roof) {
     float snow = globals.weather.x;
-    if (snow <= 0.0 || is_sheltered(position.xz)) {
+    // Сама крыша как раз под открытым небом.
+    if (snow <= 0.0 || (!is_roof && is_sheltered(position.xz))) {
         return 0.0;
     }
     float lies = smoothstep(steep, steep + 0.30, normal.y);
+    if (!is_roof) {
+        lies *= away_from_fire(position.xz);
+    }
     // Ложится и тает пятнами. При snow = 1 пятна сливаются.
     float drifts = 0.75 * patches(position.xz * 0.45) + 0.25 * noise(position.xz * 3.1);
-    return lies * away_from_fire(position.xz) * smoothstep(0.0, 0.22, snow * 1.22 - drifts);
+    return lies * smoothstep(0.0, 0.22, snow * 1.22 - drifts);
 }

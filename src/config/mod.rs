@@ -11,6 +11,7 @@ mod farming;
 mod hunger;
 mod seasons;
 mod settlers;
+mod skills;
 mod sleep;
 mod time;
 mod warmth;
@@ -30,6 +31,7 @@ pub use farming::FarmingConfig;
 pub use hunger::HungerConfig;
 pub use seasons::SeasonsConfig;
 pub use settlers::{SettlersConfig, Wander};
+pub use skills::SkillsConfig;
 pub use sleep::SleepConfig;
 pub use time::TimeConfig;
 pub use warmth::WarmthConfig;
@@ -55,6 +57,7 @@ pub struct Config {
     pub work: WorkConfig,
     pub settlers: SettlersConfig,
     pub time: TimeConfig,
+    pub skills: SkillsConfig,
     pub sleep: SleepConfig,
     pub hunger: HungerConfig,
     pub farming: FarmingConfig,
@@ -93,6 +96,7 @@ impl Config {
             work: read_section(folder, &mut problems),
             settlers: read_section(folder, &mut problems),
             time: read_section(folder, &mut problems),
+            skills: read_section(folder, &mut problems),
             sleep: read_section(folder, &mut problems),
             hunger: read_section(folder, &mut problems),
             farming: read_section(folder, &mut problems),
@@ -234,6 +238,8 @@ mod tests {
         assert!(parse::<WarmthConfig>("[hearth]\nrefill_below = 50").is_err());
         assert!(parse::<FarmingConfig>("yield = 0").is_err());
         assert!(parse::<FarmingConfig>("frost_below = 20").is_err());
+        assert!(parse::<SkillsConfig>("[traits]\nlazy = 0").is_err());
+        assert!(parse::<SkillsConfig>("master_speed = 20").is_err());
         assert!(parse::<SleepConfig>("night_end = 24").is_err());
         assert!(parse::<SleepConfig>("sleepy_below = 101").is_err());
         assert!(parse::<HungerConfig>("[berries]\nregrow_hours = 0").is_err());

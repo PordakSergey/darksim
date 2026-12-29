@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     area::TilePos,
     scene::Scene,
-    settlers::Settler,
+    settlers::{Settler, Trait},
     time::HOURS_IN_DAY,
     work::{Job, Others},
 };
@@ -98,8 +98,23 @@ impl Scene {
             None => -1.0 / config.sleep.hours_awake,
         };
         let warmth = self.warmth_change(settler.tile());
+        let character = settler.character();
+        let factor = |traits: &[Trait]| character.factor(traits, &config.skills);
+        let hunger = factor(&[Trait::Glutton, Trait::LightEater]);
+        // Во сне отдыхают все одинаково, на жаре и у огня греются тоже.
+        let rest = if rest < 0.0 {
+            rest * factor(&[Trait::Sleepyhead, Trait::Tireless])
+        } else {
+            rest
+        };
+        let warmth = if warmth < 0.0 {
+            warmth * factor(&[Trait::Chilly, Trait::Hardy])
+        } else {
+            warmth
+        };
+        settler.legs = factor(&[Trait::Swift, Trait::Slow]);
         let needs = &mut settler.needs;
-        needs.food = (needs.food - hours / config.hunger.hours_full).max(0.0);
+        needs.food = (needs.food - hours * hunger / config.hunger.hours_full).max(0.0);
         needs.rest = (needs.rest + rest * hours).clamp(0.0, 1.0);
         needs.warmth = (needs.warmth + warmth * hours).clamp(0.0, 1.0);
         settler.vigor = settler.needs.vigor(config);

@@ -123,7 +123,7 @@ void main() {
     float lit = sun_visibility(in_position, vec3(0.0, 1.0, 0.0));
     vec3 sun = globals.sun_color.rgb * lit;
     float sun_height = max(dot(normal, globals.to_sun.xyz), 0.0);
-    vec3 local = local_light(in_position, normal);
+    vec3 local = local_light(in_position, normal, LIGHT_WRAP);
     vec3 light = globals.ambient.rgb + sun * sun_height + local;
 
     // Толща воды: чем глубже, тем меньше видно дно и тем темнее.

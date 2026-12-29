@@ -40,7 +40,7 @@ impl Scene {
             Some(Structure::Wall | Structure::Window | Structure::Torch | Structure::Hearth) => {
                 return None;
             }
-            Some(Structure::Floor) | None => {}
+            Some(Structure::Floor | Structure::Roof) | None => {}
         }
         let ground = if self.work.has_tree(to) {
             slowness.tree
@@ -51,7 +51,7 @@ impl Scene {
         } else {
             1.0
         };
-        let has_snow = self.snow.cover > 0.0 && self.structures().room_at(to).is_none();
+        let has_snow = self.snow.cover > 0.0 && self.structures().roof(to).is_none();
         let snow = if has_snow { self.snow.cover } else { 0.0 };
         Some(ground * (1.0 + (slowness.snow - 1.0) * snow))
     }
@@ -230,7 +230,7 @@ impl Scene {
 
     /// Высаживает первых поселенцев: поближе к середине карты, но не на
     /// крошечный островок, откуда никуда не уйти.
-    pub(super) fn add_settlers(&mut self) {
+    pub(super) fn add_settlers(&mut self, seed: i32) {
         let middle = MAP_SIZE as i32 / 2;
         let mut tiles: Vec<TilePos> = self
             .map
@@ -249,7 +249,9 @@ impl Scene {
         };
         for (number, tile) in self.landing_places(tile).into_iter().enumerate() {
             let height = self.floor_height(tile);
-            self.settlers.push(Settler::newcomer(number, tile, height));
+            let mut settler = Settler::newcomer(number, tile, height);
+            settler.give_character(seed);
+            self.settlers.push(settler);
         }
     }
 

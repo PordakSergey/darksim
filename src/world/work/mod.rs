@@ -20,7 +20,7 @@ use super::{
     blueprints::Site,
     items::{Item, Pile},
     scene::{ObjectId, Scene},
-    settlers::{Settler, find_path},
+    settlers::{Settler, Skill, Trait, find_path},
 };
 use chopping::FallingTree;
 
@@ -153,7 +153,28 @@ impl Work {
     }
 }
 
+/// Поселенец чему-то научился: об этом стоит сказать игроку.
+pub struct Promotion {
+    pub name: String,
+    pub skill: Skill,
+    pub level: u32,
+}
+
 impl Scene {
+    /// Кто и чему научился с прошлого вызова.
+    pub fn take_promotions(&mut self) -> Vec<Promotion> {
+        std::mem::take(&mut self.promotions)
+    }
+
+    /// Сколько штук уносит за раз этот поселенец.
+    fn carry_limit(&self, settler: &Settler) -> u32 {
+        let limit = self.config.work.carry_limit as f32;
+        let strength = settler
+            .character()
+            .factor(&[Trait::Strong], &self.config.skills);
+        (limit * strength).round() as u32
+    }
+
     pub fn is_tree_marked(&self, tile: TilePos) -> bool {
         self.work.is_marked(tile)
     }
@@ -176,6 +197,27 @@ impl Scene {
 
     /// Один шаг работы.
     pub(super) fn update_job(&mut self, settler: &mut Settler, others: &Others, dt: f32) {
+        let config = self.config.clone();
+        let skill = settler.job().and_then(Skill::of);
+        let speed = skill.map_or(1.0, |skill| {
+            settler.character().work_speed(skill, &config.skills)
+        });
+        self.do_job(settler, others, dt * speed);
+        // Учится, пока работает, а не пока идёт. Опыт считаем по времени, а не
+        // по сделанному: неумелый не должен учиться медленнее мастера.
+        if let Some(skill) = skill
+            && settler.is_swinging()
+            && let Some(level) = settler.practise(skill, dt, &config.skills)
+        {
+            self.promotions.push(Promotion {
+                name: settler.name.clone(),
+                skill,
+                level,
+            });
+        }
+    }
+
+    fn do_job(&mut self, settler: &mut Settler, others: &Others, dt: f32) {
         match settler.job() {
             None => self.find_job(settler, others, dt),
             Some(Job::Chop(tile)) if !self.work.is_marked(tile) => settler.stop_job(),
@@ -238,7 +280,13 @@ impl Scene {
             .chain(self.mining_places());
         let free = places
             .filter(|&(tile, job)| !others.has_taken(job) && !others.has_taken(Job::Eat(tile)));
-        let found = self.nearest(settler, free, |tile| {
+        // Каждый тянется к тому, что умеет лучше.
+        let character = settler.character();
+        let appeal = |job: &Job| {
+            let speed = Skill::of(*job).map(|s| character.work_speed(s, &self.config.skills));
+            speed.unwrap_or(1.0).powi(2)
+        };
+        let found = self.most_suitable(settler, free, appeal, |tile| {
             self.path_beside(settler, tile, SEARCH_LIMIT)
         });
         match found.or_else(|| self.find_hauling_job(settler, others)) {
@@ -254,9 +302,25 @@ impl Scene {
         places: impl Iterator<Item = (TilePos, T)>,
         path: impl Fn(TilePos) -> Option<Vec<TilePos>>,
     ) -> Option<(T, Vec<TilePos>)> {
+        self.most_suitable(settler, places, |_| 1.0, path)
+    }
+
+    /// То же, но кому-то одни места милее других: `appeal` 2 значит, что ради
+    /// такого места не жаль пройти вдвое дальше.
+    fn most_suitable<T>(
+        &self,
+        settler: &Settler,
+        places: impl Iterator<Item = (TilePos, T)>,
+        appeal: impl Fn(&T) -> f32,
+        path: impl Fn(TilePos) -> Option<Vec<TilePos>>,
+    ) -> Option<(T, Vec<TilePos>)> {
         let (x, z) = settler.tile();
         let mut places: Vec<(TilePos, T)> = places.collect();
-        places.sort_by_key(|(tile, _)| (tile.0 - x).pow(2) + (tile.1 - z).pow(2));
+        let distance = |(tile, place): &(TilePos, T)| {
+            let away = (tile.0 - x).pow(2) + (tile.1 - z).pow(2);
+            (away as f32).sqrt() / appeal(place)
+        };
+        places.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
         let mut places = places.into_iter().take(CANDIDATES);
         places.find_map(|(tile, place)| Some((place, path(tile)?)))
     }
@@ -416,5 +480,38 @@ mod tests {
         }
         assert!(scene.settlers[0].job().is_none());
         assert!(scene.work.has_tree((80, 80)));
+    }
+
+    /// Дерево и скала на одном расстоянии: каждый берётся за то, что умеет.
+    #[test]
+    fn masters_choose_their_own_work() {
+        let mut chosen = Vec::new();
+        for number in 0..8 {
+            let mut scene = forest(&[(66, 60)]);
+            let rock = Tile {
+                kind: TileKind::Rock,
+                height: 1.3,
+            };
+            scene.map.set((54, 60), rock);
+            mark(&mut scene, (66, 60), (66, 60));
+            scene.execute(Plan::Mine(Area::between((54, 60), (54, 60))));
+            let mut settler = Settler::newcomer(number, (60, 60), 0.3);
+            settler.give_character(3);
+            let character = settler.character();
+            scene.settlers = vec![settler];
+            scene.update_settlers(0.05);
+            let (chop, mine) = (
+                character.level(Skill::Chopping),
+                character.level(Skill::Mining),
+            );
+            match scene.settlers[0].job() {
+                Some(Job::Chop(_)) => assert!(chop >= mine, "{chop} {mine}"),
+                Some(Job::Mine(_)) => assert!(mine >= chop, "{chop} {mine}"),
+                other => panic!("{other:?}"),
+            }
+            chosen.push(scene.settlers[0].job());
+        }
+        chosen.dedup();
+        assert!(chosen.len() > 1, "выбирают разное");
     }
 }

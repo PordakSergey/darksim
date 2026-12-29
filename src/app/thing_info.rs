@@ -31,6 +31,7 @@ pub fn structure_name(structure: Structure) -> &'static str {
         Structure::Torch => "факел",
         Structure::Bed => "кровать",
         Structure::Hearth => "очаг",
+        Structure::Roof => "крыша",
         Structure::Floor => "пол",
     }
 }
@@ -137,6 +138,10 @@ fn room_lines(scene: &Scene, room: &Room) -> Vec<String> {
     vec![
         format!("Площадь: {} м²", room.tiles.len()),
         format!("Дверей: {}, факелов: {}", room.doors, room.torches),
+        match room.roofed {
+            0 => "Крыши нет: тепло не держится".to_owned(),
+            roofed => format!("Крыша: {roofed} из {} м²", room.tiles.len()),
+        },
         format!("Очагов: {hearths}, горит: {burning}"),
         format!("Внутри {}", degrees(scene.room_temperature(room))),
     ]

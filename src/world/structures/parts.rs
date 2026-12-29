@@ -13,6 +13,8 @@ use crate::world::{
 
 /// Где у рамы двери петли, как у модели в `assets/blender/structures.py`.
 const HINGE: Vec3 = Vec3::new(-0.36, 0.0, 0.0);
+/// На какой высоте лежит плита чертежа крыши.
+const ROOF_HEIGHT: f32 = 1.32;
 /// Насколько поворачивается распахнутая дверь.
 const OPEN_ANGLE: f32 = 1.75;
 
@@ -69,6 +71,13 @@ pub fn objects(
             let turns = bed_turns(tile, is_barrier);
             vec![part(mesh(Structure::Bed), center, turns)]
         }
+        // Настоящую крышу рисует `render/roof.rs`, а это плита для чертежа.
+        Structure::Roof => {
+            let mut slab = part(MeshKind::Cube, center + Vec3::Y * ROOF_HEIGHT, 0);
+            slab.transform *= Mat4::from_scale(Vec3::new(1.0, 0.06, 1.0));
+            slab.color = Vec3::splat(0.08);
+            vec![slab]
+        }
         structure => vec![part(mesh(structure), center, 0)],
     }
 }
@@ -83,6 +92,7 @@ fn mesh_of(structure: Structure, material: Material) -> MeshKind {
         Structure::Bed => (MeshKind::Bed, MeshKind::StoneBed),
         Structure::Hearth => (MeshKind::Hearth, MeshKind::StoneHearth),
         Structure::Floor => (MeshKind::Floor, MeshKind::StoneFloor),
+        Structure::Roof => (MeshKind::Cube, MeshKind::Cube),
     };
     match material {
         Material::Wood => wooden,

@@ -120,7 +120,7 @@ def window():
 
 
 def torch():
-    """Факел на стойке: железная корзина с огнём."""
+    """Факел на стойке: железная корзина. Огонь рисует игра."""
     b = Builder("torch", 31)
     for k in range(3):
         angle = math.tau * k / 3 + 0.4
@@ -132,16 +132,6 @@ def torch():
         angle = math.tau * k / 6
         out = Vector((math.cos(angle), math.sin(angle), 0))
         b.beam(out * 0.075 + Vector((0, 0, 0.74)), out * 0.125 + Vector((0, 0, 0.90)), 0.02, "iron")
-    # Языки пламени: вытянутые кристаллы, средний ярче и выше.
-    for k in range(5):
-        angle = math.tau * k / 5 + 0.3
-        out = Vector((math.cos(angle), math.sin(angle), 0))
-        base = out * 0.045 + Vector((0, 0, 0.76))
-        height = b.rng.uniform(0.20, 0.30)
-        b.tube([base, base + out * 0.03 + Vector((0, 0, height * 0.4)),
-                base - out * 0.01 + Vector((0, 0, height))], [0.03, 0.045], 4, "flame")
-    b.tube([Vector((0, 0, 0.77)), Vector((0.01, 0, 0.92)), Vector((-0.01, 0.01, 1.14))],
-           [0.04, 0.055], 5, "flame_core")
     return b.finish()
 
 
@@ -321,19 +311,6 @@ def stone_window():
     return b.finish()
 
 
-def flames(b, height):
-    """Языки пламени над чашей на высоте `height`: средний ярче и выше."""
-    for k in range(5):
-        angle = math.tau * k / 5 + 0.3
-        out = Vector((math.cos(angle), math.sin(angle), 0))
-        base = out * 0.045 + Vector((0, 0, height))
-        tall = b.rng.uniform(0.20, 0.30)
-        b.tube([base, base + out * 0.03 + Vector((0, 0, tall * 0.4)),
-                base - out * 0.01 + Vector((0, 0, tall))], [0.03, 0.045], 4, "flame")
-    b.tube([Vector((0, 0, height + 0.01)), Vector((0.01, 0, height + 0.16)),
-            Vector((-0.01, 0.01, height + 0.38))], [0.04, 0.055], 5, "flame_core")
-
-
 def stone_torch():
     """Факел на каменном столбике."""
     b = Builder("stone_torch", 73)
@@ -344,7 +321,6 @@ def stone_torch():
               "stone_light" if row % 2 else "stone", turn, 0.008)
     b.box((0, 0, 0.67), (0.31, 0.31, 0.09), "stone_light", None, 0.008)
     b.box((0, 0, 0.735), (0.20, 0.20, 0.05), "iron")
-    flames(b, 0.76)
     return b.finish()
 
 
@@ -403,25 +379,45 @@ def stone_hearth():
     return b.finish()
 
 
-def hearth_fire():
-    """Огонь очага: отдельно, потому что горит не всегда."""
-    b = Builder("hearth_fire", 83)
-    for k in range(7):
-        angle = math.tau * k / 7 + 0.3
-        out = Vector((math.cos(angle), math.sin(angle), 0))
-        base = out * 0.11 + Vector((0, 0, 0.14))
-        tall = b.rng.uniform(0.26, 0.42)
-        b.tube([base, base + out * 0.045 + Vector((0, 0, tall * 0.4)),
-                base - out * 0.05 + Vector((0, 0, tall))], [0.055, 0.070], 4, "flame")
-    b.tube([Vector((0, 0, 0.16)), Vector((0.015, 0, 0.38)), Vector((-0.02, 0.01, 0.68))],
-           [0.075, 0.090], 5, "flame_core")
+def chimney():
+    """Труба деревянного очага: сруб, обмазанный глиной. Ноль на скате крыши,
+    низ уходит под неё: скат наклонный."""
+    b = Builder("chimney", 91)
+    b.box((0, 0, 0.02), (0.36, 0.36, 1.24), "plaster", None, 0.012)
+    for x in (-1, 1):
+        for y in (-1, 1):
+            b.box((x * 0.175, y * 0.175, 0.02), (0.07, 0.07, 1.28), "timber", None, 0.005)
+    for z in (0.18, 0.60):
+        for side in (-1, 1):
+            b.box((side * 0.19, 0, z), (0.045, 0.40, 0.06), "timber", None, 0.004)
+            b.box((0, side * 0.19, z), (0.40, 0.045, 0.06), "timber", None, 0.004)
+    b.box((0, 0, 0.645), (0.22, 0.22, 0.02), "shade")
+    return b.finish()
+
+
+def stone_chimney():
+    """Труба каменного очага: кладка с широким верхним рядом."""
+    b = Builder("stone_chimney", 92)
+    rows = 8
+    tall = 0.155
+    for row in range(rows):
+        z = -0.58 + tall * (row + 0.5)
+        flip = row % 2 == 0
+        for side in (-1, 1):
+            size = (0.215, 0.42, tall - 0.012) if flip else (0.42, 0.215, tall - 0.012)
+            place = (side * 0.105, 0, z) if flip else (0, side * 0.105, z)
+            b.box(place, size, b.rng.choice(("stone", "stone", "stone_light", "stone_dark")), None, 0.008)
+    for side in (-1, 1):
+        b.box((side * 0.19, 0, 0.70), (0.12, 0.50, 0.09), "stone_light", None, 0.008)
+        b.box((0, side * 0.19, 0.70), (0.26, 0.12, 0.09), "stone_light", None, 0.008)
+    b.box((0, 0, 0.665), (0.27, 0.27, 0.02), "shade")
     return b.finish()
 
 
 def sample():
     """Для картинки: собирает из деталей угол комнаты с дверью и полом."""
     scene = bpy.context.scene.collection
-    parts = {name: bpy.data.objects[name] for name in ("wall_post", "wall_arm", "door", "door_leaf", "window", "floor", "floor_quarter", "torch", "bed", "blanket", "stone_wall_post", "stone_wall_arm", "stone_floor", "stone_floor_quarter", "stone_door", "stone_window", "stone_torch", "stone_bed", "hearth", "stone_hearth", "hearth_fire")}
+    parts = {name: bpy.data.objects[name] for name in ("wall_post", "wall_arm", "door", "door_leaf", "window", "floor", "floor_quarter", "torch", "bed", "blanket", "stone_wall_post", "stone_wall_arm", "stone_floor", "stone_floor_quarter", "stone_door", "stone_window", "stone_torch", "stone_bed", "hearth", "stone_hearth", "chimney", "stone_chimney")}
 
     def put(name, x, y, angle=0.0):
         copy = parts[name].copy()
@@ -447,10 +443,11 @@ def sample():
     put("stone_bed", 0, 1)
     for x, name in ((-1.0, "hearth"), (1.0, "stone_hearth")):
         put(name, x, -2.3)
-        put("hearth_fire", x, -2.3)
     for x in range(-1, 2):
         for y in range(2):
             put("stone_floor" if x > 0 else "floor", x, y)
+    put("chimney", -1.4, -2.0)
+    put("stone_chimney", 1.4, -2.0)
     for part in parts.values():
         part.hide_render = True
 
@@ -458,4 +455,4 @@ def sample():
 run("structures", [wall_post, wall_arm, door, door_leaf, window, floor, floor_quarter, torch, bed, blanket,
                    stone_wall_post, stone_wall_arm, stone_floor, stone_floor_quarter,
                    stone_door, stone_window, stone_torch, stone_bed,
-                   hearth, stone_hearth, hearth_fire], sample)
+                   hearth, stone_hearth, chimney, stone_chimney], sample)

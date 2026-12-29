@@ -13,6 +13,7 @@ use super::{
     bushes::Bushes,
     construction::Plan,
     fields::Fields,
+    fires,
     hearths::Hearths,
     items::{Piles, Stockpile},
     light::Light,
@@ -26,7 +27,7 @@ use super::{
     time::DayTime,
     trees,
     wind::Wind,
-    work::Work,
+    work::{Promotion, Work},
 };
 use crate::config::Config;
 
@@ -64,8 +65,6 @@ pub enum MeshKind {
     StoneBed,
     Hearth,
     StoneHearth,
-    /// Огонь очага: виден, только пока горит.
-    HearthFire,
     Snowflake,
     BerryBush,
     /// Ягоды на кусте: видны, только пока спелые.
@@ -97,7 +96,7 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 46] = [
         Self::Cube,
         Self::Plane,
         Self::Spruce,
@@ -123,7 +122,6 @@ impl MeshKind {
         Self::StoneBed,
         Self::Hearth,
         Self::StoneHearth,
-        Self::HearthFire,
         Self::Snowflake,
         Self::BerryBush,
         Self::Berries,
@@ -220,8 +218,8 @@ impl MeshKind {
 const COVERED: u8 = 255;
 const COVERED_SHELTERED: u8 = 200;
 const SHELTERED: u8 = 150;
-/// Очаг: снег вокруг него растаял.
-const MELTED: u8 = 50;
+/// Очаг: травы под ним нет, а снег вокруг растаял.
+const MELTED: u8 = 240;
 /// Значение в `Scene::cover_mask`, по нему `shaders/scene.frag` красит скалу.
 const MINE_MARK: u8 = 100;
 
@@ -276,6 +274,31 @@ pub enum Mark {
     Field,
 }
 
+/// Видны ли крыши и в какие дома игрок заглядывает.
+pub struct RoofView {
+    pub is_shown: bool,
+    /// Над домами, где есть эти клетки, крыша растворяется.
+    pub peeked: Vec<TilePos>,
+}
+
+impl Default for RoofView {
+    fn default() -> Self {
+        Self {
+            is_shown: true,
+            peeked: Vec::new(),
+        }
+    }
+}
+
+impl RoofView {
+    /// Заглядывают ли куда-то поблизости от этой клетки.
+    pub fn is_open_at(&self, (x, z): TilePos) -> bool {
+        const NEAR: i32 = 8;
+        let is_near = |&(a, b): &TilePos| (a - x).abs().max((b - z).abs()) <= NEAR;
+        !self.is_shown || self.peeked.iter().any(is_near)
+    }
+}
+
 /// Весь мир. Он целиком пишется в файл сохранения (`src/save/`), кроме полей с
 /// `skip`. К новому полю добавляй `#[serde(default)]`, иначе старые сохранения
 /// перестанут читаться.
@@ -312,6 +335,11 @@ pub struct Scene {
     /// Что прозвучало и ещё не сыграно.
     #[serde(skip)]
     pub(super) sounds: Vec<SoundEvent>,
+    #[serde(skip)]
+    pub(super) promotions: Vec<Promotion>,
+    /// Какие крыши сейчас прятать.
+    #[serde(skip)]
+    pub roof_view: RoofView,
     /// То, что игрок сейчас примеряет.
     #[serde(skip)]
     pub plan: Option<Plan>,
@@ -332,7 +360,7 @@ impl Scene {
         }
         let share = scene.config.hunger.berries.bush_percent;
         scene.bushes = Bushes::plant(&scene.map, seed, share);
-        scene.add_settlers();
+        scene.add_settlers(seed);
         scene
     }
 
@@ -346,6 +374,10 @@ impl Scene {
         // Файл могли править руками: пометка без дерева уронила бы игру.
         let objects = &self.objects;
         self.work.trees.retain(|_, id| objects.contains_key(id));
+        // В старых сохранениях характеров ещё не было.
+        for settler in &mut self.settlers {
+            settler.give_character(0);
+        }
         Ok(())
     }
 
@@ -375,6 +407,8 @@ impl Scene {
             has_cover_changes: false,
             map_changes: Vec::new(),
             sounds: Vec::new(),
+            promotions: Vec::new(),
+            roof_view: RoofView::default(),
             plan: None,
             time: DayTime::new(config.time.start_hour),
             wind: Wind::new(),
@@ -477,6 +511,26 @@ impl Scene {
         Some((tile.x as i32, tile.y as i32))
     }
 
+    /// Клетка, крыша которой под курсором. Скаты для этого считаем плоскими,
+    /// на средней высоте.
+    pub fn roof_under(&self, ray: Ray) -> Option<TilePos> {
+        const HEIGHT: f32 = map::PLAIN_HEIGHT + 1.7;
+        let distance = (HEIGHT - ray.origin.y) / ray.direction.y;
+        let point = ray.origin + ray.direction * distance;
+        let tile = map::to_tile_space(point).floor();
+        let tile = (tile.x as i32, tile.y as i32);
+        let is_hit = distance.is_finite() && self.structures.roof(tile).is_some();
+        is_hit.then_some(tile)
+    }
+
+    /// Выбранная клетка, куча или куст.
+    pub fn selected_tile(&self) -> Option<TilePos> {
+        match self.selection? {
+            Selection::Tile(tile) | Selection::Pile(tile) | Selection::Bush(tile) => Some(tile),
+            Selection::Object(_) | Selection::Settler(_) => None,
+        }
+    }
+
     /// Ближайшая стена, окно или дверь на пути луча и расстояние до неё.
     fn wall_under(&self, ray: Ray) -> Option<(TilePos, f32)> {
         self.structures
@@ -494,6 +548,7 @@ impl Scene {
     /// Все местные огни: магия и факелы.
     pub fn lights(&self) -> impl Iterator<Item = Light> {
         let lamps = Sky::at(self.time).lamps;
+        let seconds = self.wind.seconds();
         let magic = self.objects.values().filter_map(Light::of);
         let torches = self
             .structures
@@ -501,12 +556,12 @@ impl Scene {
             .filter(|(_, design)| design.structure == Structure::Torch)
             .map(move |((x, z), _)| {
                 let place = map::tile_center(x, z).with_y(self.tile_height((x, z)));
-                Light::torch(place, lamps)
+                Light::torch(place, lamps).flickering(seconds, fires::seed((x, z)))
             });
         let fires = self.hearths.tiles().filter(|&tile| self.is_burning(tile));
         let fires = fires.map(move |(x, z)| {
             let place = map::tile_center(x, z).with_y(self.tile_height((x, z)));
-            Light::hearth(place, lamps)
+            Light::hearth(place, lamps).flickering(seconds, fires::seed((x, z)))
         });
         magic.chain(torches).chain(fires)
     }
@@ -525,11 +580,15 @@ impl Scene {
         for (x, z) in self.fields.tilled() {
             mask[z as usize * MAP_SIZE + x as usize] = COVERED;
         }
-        // Крыш не видно, но в комнатах они есть.
-        for &(x, z) in self.structures.rooms().flat_map(|room| &room.tiles) {
+        for (x, z) in self.structures.roofed() {
+            // Снаружи у стены снег лежит вплотную. Сами стены крыша и так закрыла.
+            let standing = self.structures.standing((x, z));
+            if standing.is_some_and(Structure::is_barrier) {
+                continue;
+            }
             let value = &mut mask[z as usize * MAP_SIZE + x as usize];
             *value = match *value {
-                COVERED => COVERED_SHELTERED,
+                COVERED | MELTED => COVERED_SHELTERED,
                 _ => SHELTERED,
             };
         }
@@ -694,6 +753,26 @@ mod tests {
             let tile = scene.tile_under(ray).unwrap();
             assert_eq!(tile, (69 + (x + 0.5).floor() as i32, 64), "{x}");
         }
+    }
+
+    /// Очаг на полу и на земле, под крышей и без: трава сквозь него не растёт.
+    #[test]
+    fn no_grass_grows_through_a_hearth() {
+        use crate::world::area::Area;
+
+        let mut scene = scene(TileKind::Grass, 0.3);
+        let hearth = (62, 62);
+        // С этого значения `scene.vert` прячет траву.
+        let hides_grass = |scene: &Scene| scene.cover_mask()[62 * MAP_SIZE + 62] > 175;
+        assert!(!hides_grass(&scene));
+        scene.build_now(Plan::single(Structure::Hearth, hearth));
+        assert!(hides_grass(&scene), "на земле");
+        scene.build_now(Plan::floor(Area::between((61, 61), (63, 63))));
+        assert!(hides_grass(&scene), "на полу");
+        let house = Area::between((60, 60), (64, 64));
+        scene.build_now(Plan::walls(house));
+        scene.build_now(Plan::roof(house));
+        assert!(hides_grass(&scene), "в доме");
     }
 
     #[test]

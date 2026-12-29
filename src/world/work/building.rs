@@ -27,7 +27,7 @@ impl Scene {
         // Построить там, где кто-то стоит, нельзя: замуруем.
         let ready: Vec<Site> = ready
             .into_iter()
-            .filter(|&site| !is_occupied(site, others))
+            .filter(|&site| !is_occupied(site, others) && self.is_held(site))
             .collect();
         let nearest = |sites: &[Site], job: fn(Site) -> Job| {
             let free = sites.iter().filter(|&&site| !others.has_taken(job(site)));
@@ -92,7 +92,7 @@ impl Scene {
             } else {
                 0
             };
-            let wanted = (self.missing(item) + firewood).min(self.config.work.carry_limit);
+            let wanted = (self.missing(item) + firewood).min(self.carry_limit(settler));
             settler.pick_up(item, self.piles.take(tile, item, wanted));
         }
         settler.stop_job();
@@ -135,7 +135,7 @@ impl Scene {
         blueprint.progress += dt;
         if blueprint.progress >= config.construction.price(blueprint.design).seconds {
             // Сосед встал на место стройки: достроит, когда тот уйдёт.
-            if !is_occupied(site, others) {
+            if !is_occupied(site, others) && self.is_held(site) {
                 self.complete_blueprint(site);
             }
             settler.stop_job();
@@ -143,9 +143,16 @@ impl Scene {
     }
 }
 
-/// Мешает ли стройке кто-то, кто стоит прямо в клетке. Полу не мешает.
+impl Scene {
+    /// Крыше нужна готовая опора, остальному ничего не нужно.
+    fn is_held(&self, site: Site) -> bool {
+        !site.is_roof || self.structures().is_roof_supported(site.tile, |_| false)
+    }
+}
+
+/// Мешает ли стройке кто-то, кто стоит прямо в клетке. Полу и крыше не мешает.
 fn is_occupied(site: Site, others: &Others) -> bool {
-    !site.is_floor && others.stand_at(site.tile)
+    !site.is_floor && !site.is_roof && others.stand_at(site.tile)
 }
 
 #[cfg(test)]
@@ -365,5 +372,36 @@ mod tests {
         assert_eq!(scene.piles().count(Item::Logs), 1);
         scene.execute(Plan::Demolish(tile(63)));
         assert_eq!(scene.piles().count(Item::Stone), 1);
+    }
+
+    /// Дом с крышей одним заказом: крыша ждёт стен, а без опоры рушится.
+    #[test]
+    fn roof_is_built_after_the_walls_and_falls_without_them() {
+        let mut scene = meadow(120);
+        let area = Area::between((62, 58), (66, 62));
+        assert_eq!(scene.execute(Plan::roof(area)), 0, "не на чем держаться");
+        scene.execute(Plan::walls(area));
+        scene.execute(Plan::single(Structure::Door, (62, 60)));
+        assert_eq!(scene.execute(Plan::roof(area)), 25);
+        while scene.structures().roof((64, 60)).is_none() {
+            scene.update_settlers(0.05);
+            let has_roof = area
+                .tiles()
+                .any(|tile| scene.structures().roof(tile).is_some());
+            let has_wall = area
+                .tiles()
+                .any(|tile| scene.structures().standing(tile).is_some());
+            assert!(has_wall || !has_roof, "крыша повисла в воздухе");
+        }
+        run(&mut scene, 300);
+        assert_eq!(scene.blueprints().iter().count(), 0);
+        let room = scene.structures().room_at((64, 60)).unwrap();
+        assert_eq!((room.roofed, room.tiles.len()), (9, 9));
+
+        let wood = scene.piles().count(Item::Logs);
+        scene.execute(Plan::Demolish(area));
+        assert_eq!(scene.structures().roof((62, 58)), None, "сначала крыша");
+        assert!(scene.structures().standing((62, 58)).is_some());
+        assert!(scene.piles().count(Item::Logs) >= wood);
     }
 }

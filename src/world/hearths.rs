@@ -84,20 +84,24 @@ impl Scene {
 
     /// Сколько градусов в клетке: в комнате, у костра или просто на улице.
     pub fn temperature_at(&self, tile: TilePos) -> f32 {
-        if let Some(room) = self.structures().room_at(tile) {
-            return self.room_temperature(room);
-        }
+        let room = self.structures().room_at(tile);
         let outdoors = self.outdoor_temperature();
+        let base = room.map_or(outdoors, |room| self.room_temperature(room));
         let (x, z) = tile;
         let radius = OPEN_FIRE_RADIUS;
         let near = Area::between((x - radius, z - radius), (x + radius, z + radius));
-        // Огонь за стеной не греет: он в своей комнате.
-        let is_open = |tile| self.structures().room_at(tile).is_none() && self.is_burning(tile);
-        let mut fires = self.hearths.tiles().filter(|&tile| near.contains(tile));
-        if fires.any(is_open) {
-            outdoors + self.config.warmth.hearth.open_fire
+        // Огонь за стеной не греет. А под крышей его тепло уже учтено.
+        let number = |room: Option<&Room>| room.map(|room| room.tiles[0]);
+        let is_near = |&tile: &TilePos| {
+            near.contains(tile)
+                && self.is_burning(tile)
+                && self.structures().roof(tile).is_none()
+                && number(self.structures().room_at(tile)) == number(room)
+        };
+        if self.hearths.tiles().any(|tile| is_near(&tile)) {
+            base.max(outdoors + self.config.warmth.hearth.open_fire)
         } else {
-            outdoors
+            base
         }
     }
 
@@ -117,7 +121,10 @@ impl Scene {
             + walls.stone as f32 * config.room.stone
             + walls.rock as f32 * config.room.rock)
             / total;
-        let warmer = (config.room.shelter + heat / room.tiles.len() as f32) * kept;
+        // Через дыры в крыше тепло уходит: без неё внутри как на улице.
+        let area = room.tiles.len() as f32;
+        let closed = (room.roofed as f32 / area).powi(2);
+        let warmer = (config.room.shelter + heat / area) * kept * closed;
         (outdoors + warmer).min(config.room.limit.max(outdoors))
     }
 }
@@ -134,6 +141,7 @@ mod tests {
             Plan::walls(area),
             Plan::single(Structure::Door, (60, 62)),
             Plan::single(Structure::Hearth, (62, 62)),
+            Plan::roof(area),
         ] {
             scene.build_now(if is_stone { plan.in_stone() } else { plan });
         }
@@ -156,6 +164,21 @@ mod tests {
         let (wooden, stone) = (wooden.temperature_at(inside), stone.temperature_at(inside));
         assert!(wooden > empty + 10.0, "{wooden}");
         assert!(stone > wooden, "{stone} {wooden}");
+    }
+
+    /// Без крыши очаг не греет комнату, но рядом с ним тепло, как у костра.
+    #[test]
+    fn room_without_a_roof_is_cold() {
+        let mut scene = winter_meadow();
+        let area = Area::between((60, 60), (69, 69));
+        scene.build_now(Plan::walls(area));
+        scene.build_now(Plan::single(Structure::Hearth, (62, 62)));
+        scene.hearths.refuel((62, 62), 5);
+        let far = (67, 67);
+        assert_eq!(scene.temperature_at(far), scene.outdoor_temperature());
+        assert!(scene.temperature_at((63, 63)) > 10.0);
+        scene.build_now(Plan::roof(area));
+        assert!(scene.temperature_at(far) > scene.outdoor_temperature() + 5.0);
     }
 
     #[test]

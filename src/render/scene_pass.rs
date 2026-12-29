@@ -6,9 +6,11 @@ use ash::vk;
 use super::{
     context::Context,
     descriptors::{self, TEXTURE, UNIFORM},
+    fire::{FirePass, FirePush},
     geometry::{Geometry, VertexInput},
     image::{HDR_FORMAT, Image, State, transition},
     pipeline::{Blend, Pipeline, PipelineDesc},
+    smoke::{SmokePass, SmokePush},
     water::Water,
 };
 
@@ -27,6 +29,15 @@ pub struct View<'a> {
     pub set: vk::DescriptorSet,
     /// Отражение в воде, а не обычный вид.
     pub is_mirror: bool,
+}
+
+/// То, чего нет в отражении: рисуется в конце, поверх мира.
+pub struct Extras<'a> {
+    pub water: &'a Water,
+    pub fire: &'a FirePass,
+    pub fires: &'a [FirePush],
+    pub smoke: &'a SmokePass,
+    pub smokes: &'a [SmokePush],
 }
 
 pub struct ScenePass {
@@ -80,7 +91,7 @@ impl ScenePass {
         view: &View,
         sky_color: [f32; 4],
         geometry: &Geometry,
-        water: Option<&Water>,
+        extras: Option<Extras>,
     ) {
         // Картинки общие для всех кадров: барьер ждёт, пока прошлый кадр
         // закончит с ними. Старое содержимое не нужно, мы всё закрасим.
@@ -159,8 +170,10 @@ impl ScenePass {
                 self.grass_pipeline.bind_sets(device, cmd, &[view.set]);
                 geometry.draw_grass(device, cmd);
             }
-            if let Some(water) = water {
-                water.draw(device, cmd, view.set);
+            if let Some(extras) = extras {
+                extras.water.draw(device, cmd, view.set);
+                extras.fire.draw(device, cmd, view.set, extras.fires);
+                extras.smoke.draw(device, cmd, view.set, extras.smokes);
             }
             device.cmd_end_rendering(cmd);
         }

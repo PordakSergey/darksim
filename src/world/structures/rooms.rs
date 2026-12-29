@@ -15,9 +15,11 @@ pub struct Room {
     pub torches: usize,
     pub hearths: Vec<TilePos>,
     pub walls: Walls,
+    /// Над сколькими клетками есть крыша.
+    pub roofed: usize,
 }
 
-/// Из чего стены комнаты: сколько отрезков какого вида смотрит внутрь.
+/// Из чего стены и крыша комнаты: сколько отрезков какого вида смотрит внутрь.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Walls {
     pub wood: usize,
@@ -41,6 +43,7 @@ impl Rooms {
     pub fn find(
         design_at: impl Fn(TilePos) -> Option<Design>,
         is_rock: impl Fn(TilePos) -> bool,
+        roof: impl Fn(TilePos) -> Option<Material>,
     ) -> Self {
         let at = |tile| design_at(tile).map(|design| design.structure);
         let is_built = |tile| at(tile).is_some_and(Structure::is_barrier);
@@ -98,6 +101,14 @@ impl Rooms {
                     }
                 }
                 let is_torch = |&&tile: &&TilePos| at(tile) == Some(Structure::Torch);
+                // Крыша держит тепло наравне со стенами.
+                let roofs: Vec<Material> = tiles.iter().filter_map(|&tile| roof(tile)).collect();
+                for material in &roofs {
+                    match material {
+                        Material::Wood => walls.wood += 1,
+                        Material::Stone => walls.stone += 1,
+                    }
+                }
                 let torches = tiles.iter().filter(is_torch).count();
                 let is_hearth = |tile: &TilePos| at(*tile) == Some(Structure::Hearth);
                 let hearths = tiles.iter().copied().filter(is_hearth).collect();
@@ -107,12 +118,14 @@ impl Rooms {
                     torches,
                     hearths,
                     walls,
+                    roofed: roofs.len(),
                 });
             }
         }
         found
     }
 
+    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = &Room> {
         self.rooms.iter()
     }
@@ -156,7 +169,7 @@ mod tests {
                 is_wall(tile).then_some(Structure::Wall)
             }
         };
-        Rooms::find(|tile| at(tile).map(Design::from), |_| false)
+        Rooms::find(|tile| at(tile).map(Design::from), |_| false, |_| None)
     }
 
     #[test]
@@ -192,11 +205,11 @@ mod tests {
             is_mountain && !cave.contains(tile) && !valley.contains(tile) && !is_path
         };
         let with_door = |tile| (tile == entrance).then_some(Design::from(Structure::Door));
-        let rooms = Rooms::find(with_door, is_rock);
+        let rooms = Rooms::find(with_door, is_rock, |_| None);
         assert_eq!(rooms.rooms.len(), 1);
         let room = rooms.at((21, 21)).unwrap();
         assert_eq!((room.tiles.len(), room.doors), (9, 1));
         assert_eq!((room.walls.wood, room.walls.rock), (1, 11));
-        assert!(Rooms::find(|_| None, is_rock).rooms.is_empty());
+        assert!(Rooms::find(|_| None, is_rock, |_| None).rooms.is_empty());
     }
 }

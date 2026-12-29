@@ -252,6 +252,8 @@ mod tests {
         scene.build_now(Plan::walls(near(5, -3, 9, 1)));
         scene.build_now(Plan::single(Structure::Door, (x + 5, z - 1)));
         scene.build_now(Plan::single(Structure::Hearth, (x + 7, z - 1)));
+        scene.build_now(Plan::roof(near(5, -3, 7, 1)));
+        scene.execute(Plan::roof(near(8, -3, 9, 1)));
         scene.execute(Plan::floor(near(6, -2, 8, 0)).in_stone());
         advance(&mut scene, 150);
         scene
@@ -299,7 +301,42 @@ mod tests {
         assert!(error.contains("99"), "{error}");
         // Поля, которого в старом сохранении ещё не было, ошибкой не считаем.
         let older = text.replacen("\"warmth\":1.0", "\"ignored\":1.0", 1);
-        assert!(older != text && read(&older).is_ok());
+        assert!(older != text, "нечего убирать");
+        assert!(read(&older).is_ok(), "{:#}", read(&older).err().unwrap());
+        // Чертежи из времён, когда крыш ещё не было.
+        let mut scene = busy_world();
+        let (x, z) = scene.settlers[0].tile();
+        let near = Area::between((x - 4, z - 4), (x + 4, z + 4));
+        assert!(scene.execute(Plan::floor(near)) > 0);
+        let text = to_text(1, &scene, &Camera::new()).unwrap();
+        let older = text.replace(",\"is_roof\":false", "");
+        assert!(older != text, "нечего убирать");
+        assert!(read(&older).is_ok(), "{:#}", read(&older).err().unwrap());
+    }
+
+    /// Сохранение из времён, когда поселенцы были одинаковыми.
+    #[test]
+    fn settlers_from_old_saves_get_a_character() {
+        let scene = Scene::generate(1, Default::default());
+        let text = to_text(1, &scene, &Camera::new()).unwrap();
+        let (header, body) = text.split_once('\n').unwrap();
+        let mut body: serde_json::Value = serde_json::from_str(body).unwrap();
+        for settler in body["scene"]["settlers"].as_array_mut().unwrap() {
+            assert!(
+                settler
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("character")
+                    .is_some()
+            );
+        }
+        let world = from_text(&format!("{header}\n{body}"), Default::default()).unwrap();
+        let settlers = &world.scene.settlers;
+        assert!(
+            settlers
+                .iter()
+                .all(|settler| settler.character().traits.len() == 2)
+        );
     }
 
     #[test]

@@ -60,7 +60,6 @@ impl MeshData {
             MeshKind::StoneBed => model::load(model::STONE_BED),
             MeshKind::Hearth => model::load(model::HEARTH),
             MeshKind::StoneHearth => model::load(model::STONE_HEARTH),
-            MeshKind::HearthFire => model::load(model::HEARTH_FIRE),
             MeshKind::Snowflake => Ok(Self::snowflake()),
             MeshKind::GrassShort => model::load(model::GRASS_SHORT).map(Self::with_ground_light),
             MeshKind::GrassTall => model::load(model::GRASS_TALL).map(Self::with_ground_light),

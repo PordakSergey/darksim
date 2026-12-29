@@ -9,6 +9,7 @@ use super::{
     items::{Item, Pile},
     map::{self, TILE_SIZE, TileKind, WATER_LEVEL},
     scene::{Mark, MeshKind, Object, Scene},
+    sounds::Sound,
     structures::{Design, Structure, open_door},
 };
 
@@ -47,6 +48,10 @@ impl Plan {
 
     pub fn floor(area: Area) -> Self {
         Self::build(Structure::Floor, area)
+    }
+
+    pub fn roof(area: Area) -> Self {
+        Self::build(Structure::Roof, area)
     }
 
     /// Дверь, окно, факел или кровать в одной клетке.
@@ -100,8 +105,26 @@ impl Scene {
         let firewood = self.hearths.remove(tile);
         self.drop_items(tile, Item::Logs, firewood);
         self.drop_refund(tile, design);
+        self.collapse_roofs();
         self.structures_changed();
         true
+    }
+
+    /// Крыши без опоры падают. Часть материала уцелеет, как при сносе.
+    pub(super) fn collapse_roofs(&mut self) {
+        let fallen = self.structures.collapse_roofs();
+        for (tile, material) in &fallen {
+            self.drop_refund(
+                *tile,
+                Design {
+                    structure: Structure::Roof,
+                    material: *material,
+                },
+            );
+        }
+        if let Some((tile, _)) = fallen.first() {
+            self.sound(Sound::Crumble, map::tile_center(tile.0, tile.1));
+        }
     }
 
     /// Кладёт рядом то, что осталось от разобранной постройки.
@@ -156,6 +179,23 @@ impl Scene {
         let floor = self.blueprints.floor(tile);
         let floor = floor.or_else(|| self.structures.floor(tile));
         let has_barrier = standing.is_some_and(|old| old.structure.is_barrier());
+        if design.structure == Structure::Roof {
+            let roof = self.blueprints.roof(tile);
+            let roof = roof.or_else(|| self.structures.roof(tile));
+            // Опорой считается и стена, которую ещё только построят.
+            let is_planned_wall = |tile| {
+                self.blueprints
+                    .standing(tile)
+                    .is_some_and(Structure::is_barrier)
+            };
+            return if roof == Some(design.material) {
+                Verdict::Skip
+            } else if self.structures.is_roof_supported(tile, is_planned_wall) {
+                Verdict::Build
+            } else {
+                Verdict::Blocked
+            };
+        }
         if design.structure == Structure::Floor {
             // Пол тянут через всю комнату вместе со стенами, это нормально.
             let is_ready = has_barrier || floor == Some(design.material);
@@ -216,10 +256,6 @@ impl Scene {
             if design.structure == Structure::Door {
                 open_door(&mut parts, self.door_opening(tile));
             }
-            if design.structure == Structure::Hearth && self.is_burning(tile) {
-                let mesh = MeshKind::HearthFire;
-                parts.push(Object { mesh, ..parts[0] });
-            }
             objects.extend(parts.into_iter().map(|part| (part, mark)));
         }
         objects
@@ -275,6 +311,9 @@ impl Scene {
         let Some(Plan::Build(design, area)) = self.plan else {
             return BTreeSet::new();
         };
+        if design.structure == Structure::Roof {
+            return BTreeSet::new();
+        }
         let is_floor = design.structure == Structure::Floor;
         let tiles = design.tiles(area).into_iter();
         tiles

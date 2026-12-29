@@ -56,8 +56,11 @@ impl Tool {
                 Structure::Torch => "Щёлкните, где поставить",
                 Structure::Bed => "Щёлкните, где поставить: изголовье встанет к стене",
                 Structure::Hearth => "Щёлкните, где поставить: греет комнату, дрова принесут сами",
+                Structure::Roof => {
+                    "Протяните над домом вместе со стенами: укроет от снега и холода"
+                }
             },
-            Self::Demolish => "Протяните область: чертежи отменятся, постройки исчезнут",
+            Self::Demolish => "Протяните область: сначала снимут чертежи и крышу, потом остальное",
             Self::Chop => "Протяните область с деревьями, ещё раз: снять пометку",
             Self::Gather => "Протяните область с кустами: ягоды соберут всякий раз, как созреют",
             Self::Stock => "Протяните зону: сюда снесут всё, что лежит вокруг, ещё раз: убрать",
@@ -100,7 +103,10 @@ impl BuildTool {
         let area = Area::between(self.drag_start.unwrap_or(tile), tile);
         match self.tool {
             Tool::Build(structure) => {
-                let is_area = matches!(structure, Structure::Wall | Structure::Floor);
+                let is_area = matches!(
+                    structure,
+                    Structure::Wall | Structure::Floor | Structure::Roof
+                );
                 // Дверь и мебель ставят по одной, туда, где отпустили кнопку.
                 let area = if is_area {
                     area

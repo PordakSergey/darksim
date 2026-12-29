@@ -252,6 +252,7 @@ mod tests {
             scene.fields.set(tile, Crop::Growing(0.5));
         }
         scene.build_now(Plan::walls(Area::between((60, 60), (64, 64))));
+        scene.build_now(Plan::roof(Area::between((60, 60), (64, 64))));
         scene.build_now(Plan::single(Structure::Hearth, (61, 61)));
         scene.hearths.refuel((61, 61), 8);
         scene.grow_fields(10.0);

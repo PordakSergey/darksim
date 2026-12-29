@@ -1,6 +1,7 @@
 //! Поселенцы: кто они, куда идут и чем заняты.
 
 mod body;
+mod character;
 mod path;
 
 use std::collections::VecDeque;
@@ -19,9 +20,10 @@ use super::{
     scene::{MeshKind, Object},
     work::Job,
 };
-use crate::config::{SettlersConfig, Wander};
+use crate::config::{SettlersConfig, SkillsConfig, Wander};
 use body::Pose;
 
+pub use character::{Character, MASTER, Skill, Trait};
 pub use path::find as find_path;
 
 /// Радианы в секунду.
@@ -112,8 +114,14 @@ pub struct Settler {
     /// Который по счёту. От него зависят цвет накидки и привычки.
     number: usize,
     pub needs: Needs,
+    /// `None` у ничем не примечательного и в старых сохранениях.
+    #[serde(default)]
+    character: Option<Character>,
     /// С какой скоростью ходит и работает: 1 обычная. Голодный и уставший медленнее.
     pub vigor: f32,
+    /// Быстрее или медленнее обычного ходит по своей природе.
+    #[serde(skip, default = "ordinary")]
+    pub legs: f32,
     /// Место на карте (x, z).
     position: Vec2,
     /// Высота ступней. Меняется плавно, чтобы не прыгать по уступам.
@@ -147,6 +155,8 @@ impl Settler {
             number: 0,
             needs: Needs::default(),
             vigor: 1.0,
+            legs: ordinary(),
+            character: None,
             sleep: None,
             position: flat(tile_center(tile.0, tile.1)),
             height,
@@ -281,6 +291,23 @@ impl Settler {
         if self.job.is_none() && self.path.is_empty() && !self.is_order {
             self.rest = 0.0;
         }
+    }
+
+    /// Умения и черты.
+    pub fn character(&self) -> Character {
+        self.character.clone().unwrap_or_default()
+    }
+
+    /// Даёт характер, если его ещё нет.
+    pub fn give_character(&mut self, seed: i32) {
+        let number = self.number;
+        self.character
+            .get_or_insert_with(|| Character::roll(seed, number));
+    }
+
+    /// Набирается опыта в работе. Возвращает новый уровень, если дорос.
+    pub fn practise(&mut self, skill: Skill, seconds: f32, config: &SkillsConfig) -> Option<u32> {
+        self.character.as_mut()?.practise(skill, seconds, config)
     }
 
     pub fn job(&self) -> Option<Job> {
@@ -440,7 +467,7 @@ impl Settler {
         let mut time = dt;
         // За один раз можно пройти несколько клеток: при ускоренном времени
         // dt большой.
-        let speed = config.speed * self.vigor;
+        let speed = config.speed * self.vigor * self.legs;
         while time > 0.0 {
             let Some(&next) = self.path.front() else {
                 break;
@@ -507,6 +534,10 @@ impl Settler {
         self.is_order = false;
         self.rest = config.rest_seconds * (0.5 + random(0, self.decisions, self.number, 2) * 2.0);
     }
+}
+
+fn ordinary() -> f32 {
+    1.0
 }
 
 fn flat(point: Vec3) -> Vec2 {

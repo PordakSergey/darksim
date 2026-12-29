@@ -41,7 +41,7 @@ use crate::{
     render::Renderer,
     save::{Moment, Saves, Slot, World},
     ui::{Anchor, Look, Panel, Rect, Ui, Widget},
-    world::{Activity, Camera, Item, Ray, Scene, Settler},
+    world::{Activity, Camera, Item, Promotion, Ray, RoofView, Scene, Settler, Structure},
 };
 
 /// Если кадр длился дольше (например, окно таскали мышью), считаем, что прошло
@@ -94,6 +94,8 @@ pub struct App {
     saves: Saves,
     /// Сколько секунд прошло с последнего автосохранения.
     since_autosave: f32,
+    /// Показывать ли крыши (клавиша R).
+    are_roofs_shown: bool,
     /// Методы winit не возвращают ошибок, поэтому запоминаем её здесь.
     result: Result<()>,
 }
@@ -133,6 +135,7 @@ impl App {
             audio,
             saves,
             since_autosave: 0.0,
+            are_roofs_shown: true,
             result: Ok(()),
         };
         if !problems.is_empty() {
@@ -177,6 +180,15 @@ impl App {
         let scroll = self.input.take_scroll();
         if self.menu.is_none() {
             self.update_world(mouse, scroll, dt);
+        }
+        self.update_roof_view();
+        let promotions = self.scene.take_promotions();
+        if !promotions.is_empty() {
+            let text = |one: &Promotion| {
+                let skill = settler_info::skill_name(one.skill).to_lowercase();
+                format!("{} набрался опыта: {skill} {}", one.name, one.level)
+            };
+            self.show_notice(promotions.iter().map(text).collect());
         }
         let sounds = self.scene.take_sounds();
         let is_paused = self.menu.is_some();
@@ -525,6 +537,30 @@ impl App {
         Some(self.camera.ray(screen, size.x / size.y))
     }
 
+    /// Решает, какие крыши спрятать: пока строят внутри, все, а обычно только над
+    /// тем домом, куда смотрит игрок.
+    fn update_roof_view(&mut self) {
+        let tool = self.build_tool.as_ref().map(|tool| tool.tool);
+        let is_roofing = tool == Some(Tool::Build(Structure::Roof));
+        let mut peeked = Vec::new();
+        if !is_roofing {
+            peeked.extend(self.scene.selected_settler().map(Settler::tile));
+            peeked.extend(self.scene.selected_tile());
+            if !self.is_cursor_on_ui()
+                && let Some(ray) = self.cursor_ray()
+            {
+                peeked.extend(self.scene.tile_under(ray));
+                // Скат закрывает собой землю за домом: навели на него, значит
+                // навели на дом.
+                peeked.extend(self.scene.roof_under(ray));
+            }
+        }
+        self.scene.roof_view = RoofView {
+            is_shown: self.are_roofs_shown && (tool.is_none() || is_roofing),
+            peeked,
+        };
+    }
+
     /// Примеряет постройку под курсором.
     fn update_plan(&mut self) {
         let on_toolbar = self.is_cursor_on_ui();
@@ -671,6 +707,15 @@ impl App {
             }
             KeyCode::KeyM if self.toolbar.open == Some(Category::Build) => {
                 self.toolbar.material = self.toolbar.material.next();
+            }
+            KeyCode::KeyR => {
+                self.are_roofs_shown = !self.are_roofs_shown;
+                let text = if self.are_roofs_shown {
+                    "Крыши видны (R)"
+                } else {
+                    "Крыши спрятаны (R)"
+                };
+                self.show_notice(vec![text.to_owned()]);
             }
             KeyCode::KeyN => {
                 if let Err(error) = self.next_map() {

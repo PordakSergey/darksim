@@ -50,6 +50,28 @@ bool is_marked_rock() {
     return abs(texelFetch(cover_map, tile, 0).r * 255.0 - 100.0) < 1.0;
 }
 
+// Черепица: ряды поперёк ската, в каждом плитки вразбежку. Возвращает, во
+// сколько раз светлее или темнее обычного.
+float shingles(vec3 normal) {
+    if (normal.y < 0.3) {
+        return 1.0; // доска по краю
+    }
+    // `along` вдоль ряда, `row` поперёк. На плоской крыше ряды идут по Z.
+    bool is_flat = length(normal.xz) < 0.05;
+    vec2 down = is_flat ? vec2(0.0, 1.0) : normalize(normal.xz);
+    float along = dot(in_position.xz, vec2(-down.y, down.x)) / 0.21;
+    float row = (is_flat ? in_position.z * 0.55 : in_position.y) / 0.088;
+    // Мельче пикселя плитки рябили бы: издалека рисунок пропадает.
+    float visible = smoothstep(0.9, 0.3, max(fwidth(along), fwidth(row)));
+    float number = floor(row);
+    along += 0.5 * mod(number, 2.0) + 0.3 * hash(vec2(number, 3.0));
+    float shade = 0.78 + 0.48 * hash(vec2(floor(along), number));
+    // Верхний ряд лежит на нижнем и бросает на него тень.
+    float overlap = smoothstep(1.0, 0.72, fract(row));
+    float gap = smoothstep(0.0, 0.07, min(fract(along), 1.0 - fract(along)));
+    return mix(1.0, shade * (0.55 + 0.45 * overlap) * (0.70 + 0.30 * gap), visible);
+}
+
 void main() {
     // Под водой ничего не рисуем. Это важно для отражения: оттуда, где стоит
     // зеркальная камера, видны подводные части берега.
@@ -62,13 +84,22 @@ void main() {
         discard;
     }
 
+    bool is_roof = in_surface > 4.5;
+    if (is_roof) {
+        // Растворяется россыпью точек. Видимость лежит в силе выделения.
+        float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))));
+        if (grain >= in_overlay.a) {
+            discard;
+        }
+    }
+
     vec3 normal = normalize(in_normal);
     // Чем прямее свет падает на поверхность, тем она ярче (закон Ламберта).
     float sun = max(dot(normal, globals.to_sun.xyz), 0.0);
     if (sun > 0.0) {
         sun *= sun_visibility(in_position, normal);
     }
-    vec3 light = globals.ambient.rgb + globals.sun_color.rgb * sun + local_light(in_position, normal);
+    vec3 light = globals.ambient.rgb + globals.sun_color.rgb * sun + local_light(in_position, normal, is_roof ? 0.0 : LIGHT_WRAP);
 
     // Магия и огонь светятся всегда, окна (отрицательное значение) в темноте.
     // Днём окно почти чёрное: внутри дома темнее, чем снаружи.
@@ -81,18 +112,23 @@ void main() {
     if (in_surface > 0.5 && in_surface < 1.5) {
         surface *= ground_grain();
     }
+    if (is_roof) {
+        surface *= shingles(normal);
+    }
     // Земля, трава и всё, что стоит под открытым небом. Окна не засыпает.
-    if (in_surface > 0.5 && !is_ghost && in_glow == 0.0) {
+    // И не жерло трубы: оно почти чёрное, и там тепло.
+    bool is_flue = is_roof && max(in_color.r, in_color.b) < 0.02;
+    if (in_surface > 0.5 && !is_ghost && !is_flue && in_glow == 0.0) {
         // На земле держится на пологом, на хвое и на круче. Траву видно сквозь снег.
         float steep = in_surface < 1.5 ? 0.52 : 0.25;
         float strength = in_surface > 1.5 && in_surface < 2.5 ? 0.80 : 0.96;
         vec3 up = in_surface > 1.5 && in_surface < 2.5 ? vec3(0.0, 1.0, 0.0) : normal;
-        surface = mix(surface, SNOW_COLOR, snow_cover(in_position, up, steep) * strength);
+        surface = mix(surface, SNOW_COLOR, snow_cover(in_position, up, steep, is_roof) * strength);
     }
     vec3 color = mix(surface * light, in_color * (is_lamp ? LAMP_STRENGTH : GLOW_STRENGTH), glow);
     // Подмешиваем цвет выделения, но оставляем тени, чтобы была видна форма.
     // Яркость ограничена: рядом с магией цвет не выгорает, а ночью не гаснет.
-    vec4 overlay = in_overlay;
+    vec4 overlay = is_roof ? vec4(0.0) : in_overlay;
     if (in_surface > 0.5 && in_surface < 1.5 && is_marked_rock()) {
         overlay = vec4(0.62, 0.26, 0.08, 0.36); // как у помеченных деревьев
     }

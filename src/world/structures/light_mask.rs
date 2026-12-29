@@ -29,7 +29,11 @@ pub fn build(structures: &Structures) -> Vec<u8> {
         let value = match structure {
             Structure::Wall | Structure::Door => OPAQUE,
             Structure::Window => WINDOW,
-            Structure::Torch | Structure::Bed | Structure::Hearth | Structure::Floor => continue,
+            Structure::Torch
+            | Structure::Bed
+            | Structure::Hearth
+            | Structure::Floor
+            | Structure::Roof => continue,
         };
         // Построек за краем карты не бывает.
         let (Ok(left), Ok(top)) = (usize::try_from(tile.0), usize::try_from(tile.1)) else {

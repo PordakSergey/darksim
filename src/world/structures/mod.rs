@@ -3,6 +3,7 @@
 mod design;
 mod light_mask;
 mod parts;
+mod roofs;
 mod rooms;
 
 use std::{
@@ -25,6 +26,7 @@ use rooms::Rooms;
 pub use design::{Design, Material, Structure};
 pub use light_mask::MASK_SIZE;
 pub use parts::open_door;
+pub use roofs::RoofGroup;
 pub use rooms::Room;
 
 /// Размеры стены, как у моделей в `assets/blender/structures.py`.
@@ -40,6 +42,9 @@ pub struct Structures {
     /// Из чего пол в клетке.
     #[serde(with = "crate::save::pairs")]
     floors: BTreeMap<TilePos, Material>,
+    /// Крыша над клеткой: третий слой, поверх стен и мебели.
+    #[serde(with = "crate::save::pairs")]
+    roofs: BTreeMap<TilePos, Material>,
     /// Скалы: к ним примыкают стены, и комнату они замыкают наравне со стенами.
     #[serde(skip)]
     rocks: BTreeSet<TilePos>,
@@ -84,20 +89,30 @@ impl Structures {
             self.floors.insert(tile, design.material);
             return;
         }
+        if design.structure == Structure::Roof {
+            self.roofs.insert(tile, design.material);
+            return;
+        }
         if design.structure.is_barrier() {
             self.floors.remove(&tile);
         }
         self.standing.insert(tile, design);
     }
 
-    /// Сносит то, что стоит в клетке, а если там только пол, то пол.
+    /// Сносит верхнее: крышу, потом то, что стоит в клетке, потом пол.
     /// Возвращает то, что снёс.
     pub fn remove(&mut self, tile: TilePos) -> Option<Design> {
+        if let Some(material) = self.roofs.remove(&tile) {
+            return Some(Design {
+                structure: Structure::Roof,
+                material,
+            });
+        }
         let standing = self.standing.remove(&tile);
         standing.or_else(|| self.floors.remove(&tile).map(floor_of))
     }
 
-    /// Все постройки: сначала пол, потом то, что на нём стоит.
+    /// Все постройки, кроме крыш: сначала пол, потом то, что на нём стоит.
     pub fn iter(&self) -> impl Iterator<Item = (TilePos, Design)> {
         let floors = self.floors.iter();
         let floors = floors.map(|(&tile, &material)| (tile, floor_of(material)));
@@ -136,6 +151,12 @@ impl Structures {
         self.rooms.at(tile)
     }
 
+    /// Все клетки под крышей.
+    pub fn roofed(&self) -> impl Iterator<Item = TilePos> {
+        self.roofs.keys().copied()
+    }
+
+    #[cfg(test)]
     pub fn rooms(&self) -> impl Iterator<Item = &Room> {
         self.rooms.iter()
     }
@@ -144,6 +165,7 @@ impl Structures {
         self.rooms = Rooms::find(
             |tile| self.standing_design(tile),
             |tile| self.rocks.contains(&tile),
+            |tile| self.roof(tile),
         );
     }
 

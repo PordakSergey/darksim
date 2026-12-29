@@ -46,8 +46,14 @@ float light_passes(vec2 from, vec2 to) {
     return 1.0 - blocked;
 }
 
+// Насколько свет «огибает» поверхность. Для крыши 0: огонь под ней иначе
+// просвечивал бы наружу.
+const float LIGHT_WRAP = 0.4;
+// Предел яркости огней и магии.
+const float LOCAL_LIMIT = 2.6;
+
 // Свет от магии и факелов поблизости.
-vec3 local_light(vec3 position, vec3 normal) {
+vec3 local_light(vec3 position, vec3 normal, float wrap) {
     vec3 total = vec3(0.0);
     for (uint i = 0; i < globals.light_count.x; i++) {
         Light light = globals.lights[i];
@@ -64,7 +70,10 @@ vec3 local_light(vec3 position, vec3 normal) {
         // Источник низко, и земля видит его вскользь. Поэтому свет «огибает»
         // поверхность: даже отвёрнутая от него сторона не совсем чёрная.
         float facing = dot(normal, to_light) / sqrt(max(distance_squared, 1e-4));
-        total += light.color.rgb * passes * fade * fade * (0.4 + 0.6 * max(facing, 0.0));
+        total += light.color.rgb * passes * fade * fade * mix(max(facing, 0.0), 1.0, wrap);
     }
-    return total;
+    // Несколько огней рядом залили бы всё белым. Слабый свет не меняется,
+    // сильный растёт всё медленнее и не бывает ярче LOCAL_LIMIT.
+    float brightest = max(total.r, max(total.g, total.b)) / LOCAL_LIMIT;
+    return total / sqrt(1.0 + brightest * brightest);
 }

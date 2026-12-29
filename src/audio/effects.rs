@@ -3,9 +3,6 @@
 use super::synth::{Band, Rng, Track};
 use crate::world::{Item, Material, Sound, Surface};
 
-/// Вариантов каждого звука. Одинаковые удары подряд звучали бы как пулемёт.
-pub const VARIANTS: u32 = 3;
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Effect {
     StepGrass,
@@ -90,12 +87,21 @@ impl Effect {
         }
     }
 
+    /// Сколько есть вариантов. Одинаковые удары подряд звучали бы как пулемёт,
+    /// а шаги слышны чаще всего.
+    pub fn variants(self) -> u32 {
+        match self {
+            Self::StepGrass | Self::StepWood | Self::StepStone | Self::StepSnow => 8,
+            _ => 3,
+        }
+    }
+
     /// Насколько громко рядом с другими, от 0 до 1.
     pub fn loudness(self) -> f32 {
         match self {
             // Шагов много, они не должны заглушать остальное.
-            Self::StepGrass | Self::StepSnow => 0.16,
-            Self::StepWood | Self::StepStone => 0.22,
+            Self::StepGrass | Self::StepSnow => 0.08,
+            Self::StepWood | Self::StepStone => 0.11,
             Self::Rustle | Self::Bite => 0.30,
             Self::Hoe | Self::PutFood => 0.42,
             Self::PutWood | Self::PutStone | Self::Door => 0.45,
@@ -117,9 +123,15 @@ impl Effect {
         let mut track = Track::new(self.seconds());
         match self {
             Self::StepGrass => {
-                // Пятка и носок: два мягких шороха.
-                track.burst(rng, 0.0, band(300.0, 2400.0 * k), 0.8, 0.012, 0.022);
-                track.burst(rng, 0.055, band(900.0, 4200.0 * k), 0.5, 0.010, 0.028);
+                // Трава приминается: шорох нарастает плавно, без удара. Стоит сделать
+                // начало резким или добавить низов, и выходит шаг по доскам.
+                let toe = rng.range(0.085, 0.115);
+                for (at, loud) in [(0.0, 1.0), (toe, 0.65)] {
+                    track.burst(rng, at, band(320.0, 950.0 * k), 0.50 * loud, 0.028, 0.030);
+                    track.crunch(rng, at, 0.095, 48, band(550.0, 1500.0 * k), 0.17 * loud);
+                }
+                // Земля под травой: едва слышно.
+                track.burst(rng, 0.004, band(110.0, 320.0), 0.10, 0.022, 0.024);
             }
             Self::StepWood => {
                 track.ring(0.0, &[(118.0 * k, 1.0, 0.045), (236.0 * k, 0.45, 0.025)]);
@@ -323,8 +335,8 @@ impl Effect {
 
     fn seconds(self) -> f32 {
         match self {
-            Self::StepGrass | Self::StepWood | Self::StepStone | Self::Click => 0.25,
-            Self::StepSnow | Self::HammerWood | Self::HammerStone => 0.35,
+            Self::StepWood | Self::StepStone | Self::Click => 0.25,
+            Self::StepGrass | Self::StepSnow | Self::HammerWood | Self::HammerStone => 0.35,
             Self::Axe | Self::Pickaxe | Self::Hoe | Self::Bite => 0.45,
             Self::Rustle | Self::PutWood | Self::PutStone | Self::PutFood => 0.45,
             Self::BuiltWood | Self::BuiltStone | Self::Accept | Self::Refuse => 0.55,

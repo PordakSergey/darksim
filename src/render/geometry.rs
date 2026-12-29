@@ -10,6 +10,7 @@ use glam::{Mat4, Vec3};
 use super::{
     grass::Grass,
     mesh::{GpuMesh, Vertex},
+    roof::Roofs,
     stats::Counts,
     terrain::Terrain,
     text::Glyph,
@@ -43,6 +44,8 @@ pub enum Surface {
     Ghost = 3,
     /// Стоит под открытым небом, и на него ложится снег.
     Outdoor = 4,
+    /// Крыша: рисунок черепицы, может растворяться.
+    Roof = 5,
 }
 
 impl Instance {
@@ -213,6 +216,9 @@ pub struct Geometry<'a> {
     pub meshes: &'a [GpuMesh],
     pub terrain: Option<&'a Terrain>,
     pub grass: Option<&'a Grass>,
+    pub roofs: &'a Roofs,
+    /// С какого места в `instances` начинаются данные крыш.
+    pub first_roof: u32,
     pub instances: vk::Buffer,
     pub draw_calls: &'a [DrawCall],
 }
@@ -220,6 +226,7 @@ pub struct Geometry<'a> {
 impl Geometry<'_> {
     pub fn draw(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         self.draw_terrain(device, cmd);
+        self.draw_roofs(device, cmd);
         self.draw_objects(device, cmd, |_| true);
     }
 
@@ -243,8 +250,9 @@ impl Geometry<'_> {
             .draw_calls
             .iter()
             .map(|call| (mesh(call.mesh), call.count));
+        let roofs = self.roofs.visible().map(|(mesh, _)| (mesh, 1));
         let mut counts = Counts::default();
-        for (mesh, count) in objects.chain(terrain).chain(grass) {
+        for (mesh, count) in objects.chain(terrain).chain(grass).chain(roofs) {
             let triangles = mesh.index_count / 3;
             counts.draw_calls += 1;
             counts.instances += count;
@@ -256,9 +264,23 @@ impl Geometry<'_> {
     /// Только то, что отбрасывает тень. Плоская подсветка клеток не отбрасывает.
     pub fn draw_casters(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         self.draw_terrain(device, cmd);
+        self.draw_roofs(device, cmd);
         self.draw_objects(device, cmd, |mesh| {
             !matches!(mesh, MeshKind::Plane | MeshKind::Snowflake)
         });
+    }
+
+    fn draw_roofs(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
+        for (mesh, number) in self.roofs.visible() {
+            draw_mesh(
+                device,
+                cmd,
+                mesh,
+                self.instances,
+                self.first_roof + number,
+                1,
+            );
+        }
     }
 
     fn draw_terrain(&self, device: &ash::Device, cmd: vk::CommandBuffer) {

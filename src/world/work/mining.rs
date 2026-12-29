@@ -114,6 +114,7 @@ impl Scene {
         self.map_changes.push(tile);
         // Выкопанная клетка может и открыть комнату, и пропустить в неё свет.
         self.structures.remove_rock(tile);
+        self.collapse_roofs();
         self.structures_changed();
         self.sound(Sound::Crumble, tile_center(tile.0, tile.1));
         self.drop_items(tile, Item::Stone, self.config.work.rock.stones);

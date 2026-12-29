@@ -63,7 +63,7 @@ impl Scene {
         {
             let tiles = self.stockpile().tiles();
             let space: u32 = tiles.map(|tile| self.stock_space(tile, pile.item)).sum();
-            let wanted = space.min(self.config.work.carry_limit);
+            let wanted = space.min(self.carry_limit(settler));
             settler.pick_up(pile.item, self.piles.take(tile, pile.item, wanted));
         }
         settler.stop_job();

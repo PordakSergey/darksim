@@ -37,3 +37,7 @@ stone = { amount = 5, seconds = 8.0 }
 [hearth]
 wood = { amount = 4, seconds = 4.0 }
 stone = { amount = 6, seconds = 10.0 }
+
+[roof]
+wood = { amount = 1, seconds = 2.0 }
+stone = { amount = 1, seconds = 3.0 }

@@ -17,6 +17,10 @@ pub enum Blend {
     Add,
     /// Накладывается с учётом непрозрачности: так рисуется текст.
     Alpha,
+    /// То же, но цвет уже умножен на непрозрачность: так рисуется огонь.
+    Over,
+    /// Как `Over`, но само не светится и приглушает свечение за собой: дым.
+    Veil,
 }
 
 /// Чем pipeline отличаются друг от друга.
@@ -28,7 +32,7 @@ pub struct PipelineDesc<'a> {
     /// `None`: цвет не рисуется.
     pub color_format: Option<vk::Format>,
     pub blend: Blend,
-    /// Проверять и записывать глубину.
+    /// Проверять глубину, а непрозрачное ещё и записывает её.
     pub depth: bool,
     /// Немного отодвигать глубину. Нужно карте теней.
     pub depth_bias: bool,
@@ -195,7 +199,8 @@ unsafe fn create_pipeline(
     // Пиксель рисуется, только если он ближе уже нарисованного.
     let depth = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(desc.depth)
-        .depth_write_enable(desc.depth)
+        // Прозрачное глубину только проверяет: за ним должно быть видно.
+        .depth_write_enable(desc.depth && desc.blend == Blend::Replace)
         .depth_compare_op(vk::CompareOp::LESS);
 
     let (source, destination) = match desc.blend {
@@ -204,6 +209,13 @@ unsafe fn create_pipeline(
             vk::BlendFactor::SRC_ALPHA,
             vk::BlendFactor::ONE_MINUS_SRC_ALPHA,
         ),
+        Blend::Over | Blend::Veil => (vk::BlendFactor::ONE, vk::BlendFactor::ONE_MINUS_SRC_ALPHA),
+    };
+    // В альфа-канале картинки лежит сила свечения, по ней строится ореол.
+    let glow_source = if desc.blend == Blend::Veil {
+        vk::BlendFactor::ZERO
+    } else {
+        source
     };
     let color_formats: Vec<_> = desc.color_format.into_iter().collect();
     let blend_attachments: Vec<_> = color_formats
@@ -215,6 +227,9 @@ unsafe fn create_pipeline(
                 .src_color_blend_factor(source)
                 .dst_color_blend_factor(destination)
                 .color_blend_op(vk::BlendOp::ADD)
+                .src_alpha_blend_factor(glow_source)
+                .dst_alpha_blend_factor(destination)
+                .alpha_blend_op(vk::BlendOp::ADD)
         })
         .collect();
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);

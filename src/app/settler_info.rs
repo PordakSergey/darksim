@@ -1,10 +1,11 @@
-//! Панель выбранного поселенца: чем занят, насколько сыт, бодр и согрет.
+//! Панель выбранного поселенца: чем занят, насколько сыт, бодр и согрет,
+//! что умеет и какой у него характер.
 
 use super::activity_name;
 use crate::{
     config::Config,
     ui::{Anchor, Line, Panel, Tone},
-    world::Settler,
+    world::{MASTER, Settler, Skill, Trait},
 };
 
 /// Сколько делений в шкале.
@@ -35,19 +36,59 @@ pub fn panel(settler: &Settler, config: &Config) -> Panel {
         text,
         tone: Tone::Normal,
     };
+    let mut lines = vec![
+        Line {
+            text: settler.name.clone(),
+            tone: Tone::Title,
+        },
+        normal(activity_name(settler.activity()).to_owned()),
+        normal(format!("Сытость  {}{food}", scale(needs.food))),
+        normal(format!("Бодрость {}{rest}", scale(needs.rest))),
+        normal(format!("Тепло    {}{warmth}", scale(needs.warmth))),
+    ];
+    let character = settler.character();
+    // По два умения в строке.
+    for pair in Skill::ALL.chunks(2) {
+        let skill = |&skill: &Skill| {
+            let level = character.level(skill);
+            let mark = if level == MASTER { " мастер" } else { "" };
+            format!("{:<8} {:<9}", skill_name(skill), format!("{level}{mark}"))
+        };
+        lines.push(normal(pair.iter().map(skill).collect()));
+    }
+    lines.extend(character.traits.iter().map(|&name| Line {
+        text: trait_text(name).to_owned(),
+        tone: Tone::Hint,
+    }));
     Panel {
         anchor: Anchor::BottomLeft,
-        lines: vec![
-            Line {
-                text: settler.name.clone(),
-                tone: Tone::Title,
-            },
-            normal(activity_name(settler.activity()).to_owned()),
-            normal(format!("Сытость  {}{food}", scale(needs.food))),
-            normal(format!("Бодрость {}{rest}", scale(needs.rest))),
-            normal(format!("Тепло    {}{warmth}", scale(needs.warmth))),
-        ],
+        lines,
         dims_screen: false,
+    }
+}
+
+pub fn skill_name(skill: Skill) -> &'static str {
+    match skill {
+        Skill::Chopping => "Рубка",
+        Skill::Mining => "Копание",
+        Skill::Building => "Стройка",
+        Skill::Farming => "Огород",
+    }
+}
+
+fn trait_text(name: Trait) -> &'static str {
+    match name {
+        Trait::HardWorker => "Трудяга: работает быстрее",
+        Trait::Lazy => "Лентяй: работает медленнее",
+        Trait::Swift => "Быстроногий: быстро ходит",
+        Trait::Slow => "Медлительный: ходит не спеша",
+        Trait::Glutton => "Обжора: быстро голодает",
+        Trait::LightEater => "Малоежка: ест мало",
+        Trait::Sleepyhead => "Соня: быстро устаёт",
+        Trait::Tireless => "Двужильный: устаёт медленно",
+        Trait::Chilly => "Мерзляк: быстро мёрзнет",
+        Trait::Hardy => "Закалённый: почти не мёрзнет",
+        Trait::Strong => "Силач: носит больше других",
     }
 }
 

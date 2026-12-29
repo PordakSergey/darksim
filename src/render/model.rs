@@ -32,7 +32,8 @@ pub const STONE_TORCH: &[u8] = include_bytes!("../../assets/models/stone_torch.g
 pub const STONE_BED: &[u8] = include_bytes!("../../assets/models/stone_bed.glb");
 pub const HEARTH: &[u8] = include_bytes!("../../assets/models/hearth.glb");
 pub const STONE_HEARTH: &[u8] = include_bytes!("../../assets/models/stone_hearth.glb");
-pub const HEARTH_FIRE: &[u8] = include_bytes!("../../assets/models/hearth_fire.glb");
+pub const CHIMNEY: &[u8] = include_bytes!("../../assets/models/chimney.glb");
+pub const STONE_CHIMNEY: &[u8] = include_bytes!("../../assets/models/stone_chimney.glb");
 pub const STONE_FLOOR_QUARTER: &[u8] =
     include_bytes!("../../assets/models/stone_floor_quarter.glb");
 pub const SETTLER_BODY: &[u8] = include_bytes!("../../assets/models/settler_body.glb");
@@ -156,14 +157,11 @@ mod tests {
     }
 
     #[test]
-    fn magic_and_fire_always_glow_and_windows_only_at_night() {
+    fn magic_always_glows_and_windows_only_at_night() {
         for kind in MODELS {
             let mesh = MeshData::new(kind).unwrap();
             let has = |glow| mesh.vertices.iter().any(|vertex| vertex.color[3] == glow);
-            let burns = matches!(
-                kind,
-                MeshKind::CursedTree | MeshKind::Torch | MeshKind::StoneTorch
-            );
+            let burns = kind == MeshKind::CursedTree;
             assert_eq!(has(1.0), burns, "{kind:?}");
             let is_window = matches!(kind, MeshKind::Window | MeshKind::StoneWindow);
             assert_eq!(has(-1.0), is_window, "{kind:?}");

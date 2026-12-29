@@ -3,7 +3,7 @@
 //! Кадр состоит из проходов, каждый использует результат предыдущего:
 //! 1. `shadow`: что видит солнце (карта теней);
 //! 2. `scene_pass` с зеркальной камерой: отражение для воды;
-//! 3. `scene_pass` с обычной: мир с тенями и светом, затем `water`;
+//! 3. `scene_pass` с обычной: мир с тенями и светом, затем `water`, `fire` и `smoke`;
 //! 4. `post`: ореол вокруг магии и вывод в окно;
 //! 5. `text`: текст поверх картинки, если он есть.
 //!
@@ -15,6 +15,7 @@
 mod buffer;
 mod context;
 mod descriptors;
+mod fire;
 mod frame;
 mod geometry;
 mod globals;
@@ -26,8 +27,10 @@ mod mesh;
 mod model;
 mod pipeline;
 mod post;
+mod roof;
 mod scene_pass;
 mod shadow;
+mod smoke;
 mod stats;
 mod swapchain;
 mod targets;
@@ -48,6 +51,7 @@ use winit::window::Window;
 
 use self::{
     context::Context,
+    fire::FirePass,
     frame::FrameData,
     geometry::{Geometry, collect_instances},
     globals::Globals,
@@ -57,8 +61,10 @@ use self::{
     map_texture::MapTexture,
     mesh::{GpuMesh, MeshData},
     post::PostProcess,
-    scene_pass::{ScenePass, View},
+    roof::Roofs,
+    scene_pass::{Extras, ScenePass, View},
     shadow::ShadowMap,
+    smoke::SmokePass,
     stats::Counts,
     swapchain::Swapchain,
     targets::Targets,
@@ -100,6 +106,8 @@ pub struct Renderer {
     cover_mask: MapTexture,
     water: Water,
     scene_pass: ScenePass,
+    fire: FirePass,
+    smoke: SmokePass,
     post: PostProcess,
     text: TextPass,
     timer: GpuTimer,
@@ -115,6 +123,7 @@ pub struct Renderer {
     /// Форма земли: по ней пересчитываются изменившиеся куски.
     relief: Option<Relief>,
     grass: Option<Grass>,
+    roofs: Roofs,
     grass_density: f32,
     frames: Vec<FrameData>,
     current_frame: usize,
@@ -142,6 +151,8 @@ impl Renderer {
         let timer = GpuTimer::new(&ctx, FRAMES_IN_FLIGHT)?;
         let light_mask = MapTexture::new(&mut ctx, command_pool, "преграды для света", MASK_SIZE)?;
         let cover_mask = MapTexture::new(&mut ctx, command_pool, "закрытые клетки", MAP_SIZE)?;
+        let fire = FirePass::new(&ctx, scene_pass.set_layout)?;
+        let smoke = SmokePass::new(&ctx, scene_pass.set_layout)?;
         let water = Water::new(&mut ctx, command_pool, scene_pass.set_layout)?;
         let meshes = MeshKind::ALL
             .iter()
@@ -181,6 +192,8 @@ impl Renderer {
             cover_mask,
             water,
             scene_pass,
+            fire,
+            smoke,
             post,
             text,
             timer,
@@ -192,6 +205,7 @@ impl Renderer {
             terrain: None,
             relief: None,
             grass: None,
+            roofs: Roofs::new()?,
             grass_density: 1.0,
             frames,
             current_frame: 0,
@@ -238,14 +252,15 @@ impl Renderer {
         Ok(())
     }
 
-    /// Обновляет всё, что зависит от построек: преграды для света и
-    /// закрытые от травы клетки. Вызывать, когда `Scene::take_structure_changes`
+    /// Обновляет всё, что зависит от построек: преграды для света,
+    /// крыши и закрытые от травы клетки. Вызывать, когда `Scene::take_structure_changes`
     /// вернула `true`. Как и `set_map`, останавливает
     /// видеокарту.
     pub fn set_structures(&mut self, scene: &Scene) -> Result<()> {
         self.ctx.wait_idle();
         self.light_mask
             .write(&mut self.ctx, self.command_pool, &scene.light_mask())?;
+        self.roofs.set(&mut self.ctx, self.command_pool, scene)?;
         self.set_cover(scene)
     }
 
@@ -370,7 +385,10 @@ impl Renderer {
         let globals = Globals::new(scene, camera, swapchain.aspect());
         frame.globals.write(&[globals])?;
         frame.mirror_globals.write(&[globals.mirrored()])?;
-        let (instances, draw_calls) = collect_instances(scene, camera);
+        let (mut instances, draw_calls) = collect_instances(scene, camera);
+        self.roofs.update(scene);
+        let first_roof = instances.len() as u32;
+        instances.extend(self.roofs.instances());
         frame.write_instances(&mut self.ctx, &instances)?;
         let extent = swapchain.extent;
         let size = Vec2::new(extent.width as f32, extent.height as f32);
@@ -381,6 +399,8 @@ impl Renderer {
             meshes: &self.meshes,
             terrain: self.terrain.as_ref(),
             grass: self.grass.as_ref(),
+            roofs: &self.roofs,
+            first_roof,
             instances: frame.instances.handle,
             draw_calls: &draw_calls,
         };
@@ -418,8 +438,22 @@ impl Renderer {
             is_mirror: false,
         };
         let sky = globals.sky_color();
-        self.scene_pass
-            .record(device, cmd, &direct, sky, &geometry, Some(&self.water));
+        let fires = fire::collect(scene, camera);
+        let smokes = smoke::collect(scene, &self.roofs, camera);
+        self.scene_pass.record(
+            device,
+            cmd,
+            &direct,
+            sky,
+            &geometry,
+            Some(Extras {
+                water: &self.water,
+                fire: &self.fire,
+                fires: &fires,
+                smoke: &self.smoke,
+                smokes: &smokes,
+            }),
+        );
         self.timer.mark(device, cmd, number, 3);
         self.post.record_bloom(device, cmd, targets);
         self.timer.mark(device, cmd, number, 4);
@@ -517,6 +551,9 @@ impl Drop for Renderer {
         self.timer.destroy(ctx);
         self.text.destroy(ctx);
         self.post.destroy(ctx);
+        self.roofs.destroy(ctx);
+        self.smoke.destroy(ctx);
+        self.fire.destroy(ctx);
         self.scene_pass.destroy(ctx);
         self.water.destroy(ctx);
         self.cover_mask.destroy(ctx);

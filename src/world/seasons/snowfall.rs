@@ -42,10 +42,10 @@ impl Scene {
                     return None;
                 }
                 let tile = to_tile_space(place).floor();
-                // Крыши не нарисованы, но в комнатах снег идти не должен.
+                // Сквозь крышу снег не идёт, даже если её спрятали.
                 let is_indoors = self
                     .structures()
-                    .room_at((tile.x as i32, tile.y as i32))
+                    .roof((tile.x as i32, tile.y as i32))
                     .is_some();
                 (!is_indoors).then(|| Object {
                     mesh: MeshKind::Snowflake,

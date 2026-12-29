@@ -19,11 +19,13 @@ use super::{
 };
 use crate::config::ConstructionConfig;
 
-/// Место стройки. В одной клетке их может быть два: пол и то, что на нём.
+/// Место стройки. В одной клетке их может быть три: пол, то, что на нём, и крыша.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct Site {
     pub tile: TilePos,
     pub is_floor: bool,
+    #[serde(default)]
+    pub is_roof: bool,
 }
 
 impl Site {
@@ -31,6 +33,7 @@ impl Site {
         Self {
             tile,
             is_floor: structure == Structure::Floor,
+            is_roof: structure == Structure::Roof,
         }
     }
 }
@@ -91,8 +94,15 @@ impl Blueprints {
         let site = Site {
             tile,
             is_floor: false,
+            is_roof: false,
         };
         self.get(site).map(|blueprint| blueprint.design)
+    }
+
+    /// Из чего здесь задумана крыша.
+    pub fn roof(&self, tile: TilePos) -> Option<Material> {
+        let blueprint = self.get(Site::new(tile, Structure::Roof))?;
+        Some(blueprint.design.material)
     }
 
     /// Из чего здесь задуман пол.
@@ -100,6 +110,7 @@ impl Blueprints {
         let site = Site {
             tile,
             is_floor: true,
+            is_roof: false,
         };
         self.get(site).map(|blueprint| blueprint.design.material)
     }
@@ -130,6 +141,7 @@ impl Scene {
             self.cancel_blueprint(Site {
                 tile,
                 is_floor: true,
+                is_roof: false,
             });
         }
         let blueprint = Blueprint {
@@ -154,15 +166,18 @@ impl Scene {
 
     /// Убирает все чертежи в клетке.
     pub(super) fn cancel_blueprints_at(&mut self, tile: TilePos) -> bool {
+        let roof = self.cancel_blueprint(Site::new(tile, Structure::Roof));
         let standing = self.cancel_blueprint(Site {
             tile,
             is_floor: false,
+            is_roof: false,
         });
         let floor = self.cancel_blueprint(Site {
             tile,
             is_floor: true,
+            is_roof: false,
         });
-        standing || floor
+        roof || standing || floor
     }
 
     /// Чертёж готов: превращается в настоящую постройку.
@@ -170,6 +185,10 @@ impl Scene {
         let Some(blueprint) = self.blueprints.sites.remove(&site) else {
             return;
         };
+        if site.is_roof {
+            self.complete_roof(site.tile, blueprint.design);
+            return;
+        }
         // Старое разобрали: часть материала возвращается, как при сносе.
         let replaced = if site.is_floor {
             let material = self.structures.floor(site.tile);
@@ -198,6 +217,25 @@ impl Scene {
         self.structures_changed();
     }
 
+    /// Крыша ложится поверх всего и ничего под собой не трогает.
+    fn complete_roof(&mut self, tile: TilePos, design: Design) {
+        let place = tile_center(tile.0, tile.1);
+        self.sound(Sound::Built(design.material), place);
+        let old = self.structures.roof(tile);
+        self.structures.set(tile, design);
+        if let Some(material) = old {
+            let structure = Structure::Roof;
+            self.drop_refund(
+                tile,
+                Design {
+                    structure,
+                    material,
+                },
+            );
+        }
+        self.structures_changed();
+    }
+
     /// Призраки чертежей, а у начатых ещё и готовая часть: она растёт из земли.
     pub(super) fn blueprint_objects(&self) -> Vec<(Object, Mark)> {
         let is_barrier = |tile| {
@@ -207,6 +245,10 @@ impl Scene {
         };
         let mut objects = Vec::new();
         for (site, blueprint) in self.blueprints.iter() {
+            // Заглядываем в дом: недостроенная крыша тоже не мешает.
+            if site.is_roof && self.roof_view.is_open_at(site.tile) {
+                continue;
+            }
             let ground = self.tile_height(site.tile);
             let parts =
                 self.structures

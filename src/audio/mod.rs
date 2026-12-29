@@ -23,7 +23,6 @@ use kira::{
 
 use crate::world::{Camera, Scene, SoundEvent};
 pub use effects::Effect;
-use effects::VARIANTS;
 use loops::Loop;
 
 /// С такого расстояния звук слышен в полную силу, метры.
@@ -54,7 +53,7 @@ impl Bank {
     fn build() -> Self {
         let started = Instant::now();
         let effects = Effect::ALL.map(|effect| {
-            let variants = (0..VARIANTS).map(|variant| to_sound(&effect.render(variant)));
+            let variants = (0..effect.variants()).map(|variant| to_sound(&effect.render(variant)));
             (effect, variants.collect())
         });
         let bank = Self {
@@ -191,7 +190,7 @@ impl Audio {
         self.played = self.played.wrapping_add(1);
         // Чуть разная высота: так варианты не узнаются.
         let speed = 0.95 + 0.1 * f64::from(self.played.wrapping_mul(37) % 11) / 10.0;
-        let sound = &bank.effects[&effect][(self.played % VARIANTS) as usize];
+        let sound = &bank.effects[&effect][(self.played % effect.variants()) as usize];
         let sound = sound
             .volume(decibels(volume * effect.loudness()))
             .panning(Panning(panning.clamp(-1.0, 1.0)))
@@ -246,7 +245,8 @@ mod tests {
     #[test]
     fn effects_are_clean() {
         for effect in Effect::ALL {
-            let variants: Vec<Vec<f32>> = (0..VARIANTS).map(|v| effect.render(v)).collect();
+            let variants: Vec<Vec<f32>> =
+                (0..effect.variants()).map(|v| effect.render(v)).collect();
             for samples in &variants {
                 assert!(samples.iter().all(|v| v.is_finite()), "{effect:?}");
                 assert!((peak(samples) - 0.9).abs() < 0.01, "{effect:?}");
@@ -273,6 +273,19 @@ mod tests {
         assert!(sound(Effect::Axe) < sound(Effect::Pickaxe));
         assert!(sound(Effect::HammerWood) < sound(Effect::HammerStone));
         assert!(sound(Effect::StepWood) < sound(Effect::StepSnow));
+        // Трава между ними: не стучит, как доски, и не скрипит, как снег.
+        assert!(sound(Effect::StepWood) * 3.0 < sound(Effect::StepGrass));
+        assert!(sound(Effect::StepGrass) < sound(Effect::StepSnow));
+        // И без удара: громче всего не в самом начале.
+        let loudest = |effect: Effect| {
+            let samples = effect.render(0);
+            let energy = |part: &[f32]| part.iter().map(|v| v * v).sum::<f32>();
+            let parts = samples.chunks(441).map(energy).collect::<Vec<_>>();
+            (0..parts.len())
+                .max_by(|&a, &b| parts[a].total_cmp(&parts[b]))
+                .unwrap()
+        };
+        assert!(loudest(Effect::StepWood) == 0 && loudest(Effect::StepGrass) >= 1);
     }
 
     #[test]

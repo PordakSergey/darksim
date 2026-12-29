@@ -2,7 +2,10 @@
 
 use glam::Vec3;
 
-use super::scene::{MeshKind, Object};
+use super::{
+    fires::{flicker, sway},
+    scene::{MeshKind, Object},
+};
 
 /// Точечный свет: светит во все стороны и гаснет на расстоянии `radius`.
 /// Стены его задерживают, окна частично пропускают.
@@ -25,6 +28,15 @@ impl Light {
                 color: Vec3::new(1.5, 1.4, 5.0),
             }),
             _ => None,
+        }
+    }
+
+    /// Живой огонь: яркость и место чуть меняются.
+    pub fn flickering(self, seconds: f32, seed: f32) -> Self {
+        Self {
+            position: self.position + sway(seconds, seed),
+            color: self.color * flicker(seconds, seed),
+            ..self
         }
     }
 

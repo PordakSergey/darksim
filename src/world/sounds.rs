@@ -45,6 +45,8 @@ pub struct SoundEvent {
     pub place: Vec3,
 }
 
+/// Один звук на столько шагов.
+const STEPS_PER_SOUND: i32 = 2;
 /// Больше за кадр не запоминаем: столько всё равно не расслышать.
 const LIMIT: usize = 64;
 
@@ -82,7 +84,8 @@ impl Scene {
     pub(super) fn settler_sounds(&mut self, settler: &Settler, before: &Before) {
         let place = settler.place();
         let tile = settler.tile();
-        if settler.steps() != before.steps {
+        // Слышно каждый второй шаг: все подряд утомляют.
+        if settler.steps() / STEPS_PER_SOUND != before.steps / STEPS_PER_SOUND {
             self.sound(Sound::Step(self.surface_at(tile)), place);
         }
         let is_door = self.structures().standing(tile) == Some(Structure::Door);
@@ -104,7 +107,7 @@ impl Scene {
     }
 
     fn surface_at(&self, tile: super::TilePos) -> Surface {
-        let is_indoors = self.structures().room_at(tile).is_some();
+        let is_indoors = self.structures().roof(tile).is_some();
         let ground = self.map.get(tile.0, tile.1).map(|tile| tile.kind);
         match self.structures().floor(tile) {
             _ if !is_indoors && self.snow.cover > 0.5 => Surface::Snow,
@@ -180,6 +183,8 @@ mod tests {
             }
         }
         assert!((6..=9).contains(&hoes), "{hoes}");
-        assert_eq!(steps, scene.settlers[0].steps() - start);
+        let walked = scene.settlers[0].steps() / STEPS_PER_SOUND - start / STEPS_PER_SOUND;
+        assert!(walked > 0);
+        assert_eq!(steps, walked);
     }
 }

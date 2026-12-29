@@ -17,7 +17,7 @@ layout(location = 3) in mat4 in_model;
 layout(location = 7) in vec4 in_tint; // rgb: оттенок, a: 1, если окно горит
 layout(location = 8) in vec4 in_overlay; // rgb: цвет выделения, a: сила
 layout(location = 9) in float in_flexibility; // насколько гнётся на ветру
-layout(location = 10) in float in_surface; // 0 обычный объект, 1 земля, 2 трава, 3 призрак, 4 на улице
+layout(location = 10) in float in_surface; // 0 обычный объект, 1 земля, 2 трава, 3 призрак, 4 на улице, 5 крыша
 
 // Вид сверху: какие клетки закрыты полом или стеной.
 layout(set = 0, binding = 3) uniform sampler2D cover_map;

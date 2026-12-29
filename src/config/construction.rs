@@ -18,6 +18,7 @@ pub struct ConstructionConfig {
     pub torch: StructureConfig,
     pub bed: StructureConfig,
     pub hearth: StructureConfig,
+    pub roof: StructureConfig,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -45,6 +46,7 @@ impl ConstructionConfig {
             Structure::Torch => &self.torch,
             Structure::Bed => &self.bed,
             Structure::Hearth => &self.hearth,
+            Structure::Roof => &self.roof,
         };
         match design.material {
             Material::Wood => &structure.wood,
@@ -82,6 +84,7 @@ impl Section for ConstructionConfig {
             ("torch", &self.torch),
             ("bed", &self.bed),
             ("hearth", &self.hearth),
+            ("roof", &self.roof),
         ] {
             for (material, price) in [("wood", &structure.wood), ("stone", &structure.stone)] {
                 let name = format!("{name}.{material}");
