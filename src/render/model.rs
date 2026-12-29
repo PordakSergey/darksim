@@ -161,7 +161,28 @@ pub fn load(bytes: &[u8]) -> Result<MeshData> {
         }
     }
     ensure!(!mesh.indices.is_empty(), "модель пустая");
+    put_optional_last(&mut mesh);
     Ok(mesh)
+}
+
+/// Ставит каждую вторую карточку с листьями в конец: чтобы крона стала реже,
+/// достаточно нарисовать меньше индексов.
+fn put_optional_last(mesh: &mut MeshData) {
+    let vertices = &mesh.vertices;
+    let is_optional = |triangle: &&[u32; 3]| {
+        let [u, _, shape] = vertices[triangle[0] as usize].leaf;
+        let is_card = shape == NEEDLES || shape == LEAVES;
+        is_card && (u / 2.0) as u32 % 2 == 1
+    };
+    let triangles = mesh.indices.as_chunks::<3>().0.iter();
+    let (optional, needed): (Vec<&[u32; 3]>, Vec<&[u32; 3]>) = triangles.partition(is_optional);
+    let sorted = needed
+        .iter()
+        .chain(&optional)
+        .flat_map(|triangle| **triangle);
+    let sorted: Vec<u32> = sorted.collect();
+    mesh.optional = optional.len() * 3;
+    mesh.indices = sorted;
 }
 
 #[cfg(test)]
@@ -221,6 +242,19 @@ mod tests {
             let is_window = matches!(kind, MeshKind::Window | MeshKind::StoneWindow);
             assert_eq!(has(-1.0), is_window, "{kind:?}");
         }
+    }
+
+    /// Редкая листва: пропадает половина карточек, а ствол и сердцевина остаются.
+    #[test]
+    fn half_of_the_leaves_can_be_skipped() {
+        let mesh = MeshData::new(MeshKind::Oak).unwrap();
+        let is_card = |index: &&u32| mesh.vertices[**index as usize].leaf[2] == LEAVES;
+        let (needed, optional) = mesh.indices.split_at(mesh.indices.len() - mesh.optional);
+        assert!(optional.iter().all(|index| is_card(&index)));
+        let left = needed.iter().filter(is_card).count();
+        assert!(left.abs_diff(optional.len()) < 20, "{left}");
+        assert!(needed.len() > left);
+        assert_eq!(MeshData::new(MeshKind::WallPost).unwrap().optional, 0);
     }
 
     /// Поселенец проходит в дверь, а его части крепятся там, где ждёт игра.

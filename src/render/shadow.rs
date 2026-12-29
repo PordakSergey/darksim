@@ -14,14 +14,15 @@ use glam::{
 
 use super::{
     context::Context,
+    descriptors,
     geometry::{Geometry, VertexInput},
     image::{DEPTH_FORMAT, Image, State, transition},
     pipeline::{Blend, Pipeline, PipelineDesc},
 };
 use crate::world::map::MAP_LENGTH;
 
-/// Сторона карты теней в пикселях. Больше: чётче тени и больше памяти.
-const SIZE: u32 = 4096;
+/// Сторона пустой карты, когда тени выключены: шейдеру нужна хоть какая-то.
+const EMPTY_SIZE: u32 = 16;
 /// Запас вдоль луча, метры. Когда солнце у горизонта, тень тянется издалека,
 /// и то, что её отбрасывает, тоже должно попасть в карту теней.
 const DEPTH_MARGIN: f32 = 40.0;
@@ -40,21 +41,18 @@ pub struct ShadowPush {
 }
 
 pub struct ShadowMap {
-    pub image: Image,
-    pub sampler: vk::Sampler,
+    image: Image,
+    sampler: vk::Sampler,
     pipeline: Pipeline,
     /// То же, но с просветами между листьями.
     leafy: Pipeline,
 }
 
 impl ShadowMap {
-    pub fn new(ctx: &mut Context) -> Result<Self> {
-        let extent = vk::Extent2D {
-            width: SIZE,
-            height: SIZE,
-        };
-        let usage = vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
-        let image = Image::new(ctx, "карта теней", DEPTH_FORMAT, extent, 1, usage)?;
+    /// `size`: сторона карты в пикселях. Больше: чётче тени и больше памяти.
+    /// `None`: теней нет.
+    pub fn new(ctx: &mut Context, size: Option<u32>) -> Result<Self> {
+        let image = create_image(ctx, size)?;
         let pipeline = |ctx: &Context, fragment| {
             Pipeline::new(
                 ctx,
@@ -83,12 +81,31 @@ impl ShadowMap {
         })
     }
 
+    /// Меняет размер карты. Видеокарта не должна рисовать в этот момент, а после
+    /// нужно заново вызвать `write_to` для всех таблиц.
+    pub fn resize(&mut self, ctx: &mut Context, size: Option<u32>) -> Result<()> {
+        let image = create_image(ctx, size)?;
+        std::mem::replace(&mut self.image, image).destroy(ctx);
+        Ok(())
+    }
+
+    /// Сторона карты в пикселях.
+    pub fn size(&self) -> u32 {
+        self.image.extent.width
+    }
+
+    /// Подключает карту теней к таблице шейдера.
+    pub fn write_to(&self, ctx: &Context, set: vk::DescriptorSet) {
+        descriptors::write_texture(ctx, set, 1, self.image.views[0], self.sampler);
+    }
+
+    /// `geometry`: что отбрасывает тени. `None`: ничего.
     pub fn record(
         &self,
         device: &ash::Device,
         cmd: vk::CommandBuffer,
         push: &ShadowPush,
-        geometry: &Geometry,
+        geometry: Option<&Geometry>,
     ) {
         let start = self
             .image
@@ -110,8 +127,8 @@ impl ShadowMap {
         let viewport = vk::Viewport {
             x: 0.0,
             y: 0.0,
-            width: SIZE as f32,
-            height: SIZE as f32,
+            width: self.size() as f32,
+            height: self.size() as f32,
             min_depth: 0.0,
             max_depth: 1.0,
         };
@@ -123,14 +140,16 @@ impl ShadowMap {
                     .layer_count(1)
                     .depth_attachment(&depth),
             );
-            self.pipeline.bind(device, cmd);
-            device.cmd_set_viewport(cmd, 0, &[viewport]);
-            device.cmd_set_scissor(cmd, 0, &[area]);
-            self.pipeline.push(device, cmd, push);
-            geometry.draw_casters(device, cmd);
-            self.leafy.bind(device, cmd);
-            self.leafy.push(device, cmd, push);
-            geometry.draw_leafy_casters(device, cmd);
+            if let Some(geometry) = geometry {
+                self.pipeline.bind(device, cmd);
+                device.cmd_set_viewport(cmd, 0, &[viewport]);
+                device.cmd_set_scissor(cmd, 0, &[area]);
+                self.pipeline.push(device, cmd, push);
+                geometry.draw_casters(device, cmd);
+                self.leafy.bind(device, cmd);
+                self.leafy.push(device, cmd, push);
+                geometry.draw_leafy_casters(device, cmd);
+            }
             device.cmd_end_rendering(cmd);
         }
 
@@ -144,6 +163,16 @@ impl ShadowMap {
         unsafe { ctx.device.destroy_sampler(self.sampler, None) };
         self.image.destroy(ctx);
     }
+}
+
+fn create_image(ctx: &mut Context, size: Option<u32>) -> Result<Image> {
+    let size = size.unwrap_or(EMPTY_SIZE);
+    let extent = vk::Extent2D {
+        width: size,
+        height: size,
+    };
+    let usage = vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+    Image::new(ctx, "карта теней", DEPTH_FORMAT, extent, 1, usage)
 }
 
 /// Sampler, который не читает глубину, а сразу сравнивает её с нашей.
@@ -175,9 +204,9 @@ fn create_sampler(ctx: &Context) -> Result<vk::Sampler> {
 
 /// Матрица «мир глазами солнца» и размер одного пикселя карты теней в метрах.
 ///
-/// Чем ближе камера, тем меньшую область накрываем: пикселей всегда 4096,
-/// и на меньшей площади тени чётче.
-pub fn sun_matrix(to_sun: Vec3, target: Vec3, distance: f32) -> (Mat4, f32) {
+/// Чем ближе камера, тем меньшую область накрываем: пикселей всегда столько же
+/// (`size` по стороне), и на меньшей площади тени чётче.
+pub fn sun_matrix(to_sun: Vec3, target: Vec3, distance: f32, size: u32) -> (Mat4, f32) {
     // Половина диагонали карты: круг такого радиуса накрывает её целиком.
     let whole_map = MAP_LENGTH / 2.0 * std::f32::consts::SQRT_2;
     // Радиус меняется ступенями. Иначе тени дрожали бы при каждом зуме.
@@ -188,7 +217,7 @@ pub fn sun_matrix(to_sun: Vec3, target: Vec3, distance: f32) -> (Mat4, f32) {
     } else {
         (radius, target)
     };
-    let texel = 2.0 * radius / SIZE as f32;
+    let texel = 2.0 * radius / size as f32;
 
     // Сдвигаем область только на целые пиксели, иначе края теней
     // «кипели» бы при движении камеры.
@@ -208,13 +237,15 @@ pub fn sun_matrix(to_sun: Vec3, target: Vec3, distance: f32) -> (Mat4, f32) {
 mod tests {
     use super::*;
 
+    const SIZE: u32 = 4096;
+
     fn to_sun() -> Vec3 {
         Vec3::new(0.75, 0.8, 0.35).normalize()
     }
 
     #[test]
     fn far_view_covers_the_whole_map() {
-        let (matrix, _) = sun_matrix(to_sun(), Vec3::new(30.0, 0.0, -20.0), 100.0);
+        let (matrix, _) = sun_matrix(to_sun(), Vec3::new(30.0, 0.0, -20.0), 100.0, SIZE);
         let half = MAP_LENGTH / 2.0;
         for x in [-half, half] {
             for z in [-half, half] {
@@ -231,8 +262,8 @@ mod tests {
     #[test]
     fn close_view_is_centered_and_sharper() {
         let target = Vec3::new(30.0, 0.0, -20.0);
-        let (matrix, texel) = sun_matrix(to_sun(), target, 10.0);
-        let (_, far_texel) = sun_matrix(to_sun(), target, 100.0);
+        let (matrix, texel) = sun_matrix(to_sun(), target, 10.0, SIZE);
+        let (_, far_texel) = sun_matrix(to_sun(), target, 100.0, SIZE);
         assert!(texel < far_texel / 3.0);
         let center = matrix.project_point3(target);
         assert!(center.truncate().abs().max_element() < 0.001, "{center}");
@@ -240,7 +271,7 @@ mod tests {
 
     #[test]
     fn closer_to_the_sun_means_smaller_depth() {
-        let (matrix, _) = sun_matrix(to_sun(), Vec3::ZERO, 20.0);
+        let (matrix, _) = sun_matrix(to_sun(), Vec3::ZERO, 20.0, SIZE);
         let ground = matrix.project_point3(Vec3::ZERO);
         let above = matrix.project_point3(to_sun() * 3.0);
         assert!(above.z < ground.z);
@@ -251,7 +282,7 @@ mod tests {
     #[test]
     fn moving_the_camera_shifts_by_whole_pixels() {
         let position = |target| {
-            let (matrix, _) = sun_matrix(to_sun(), target, 20.0);
+            let (matrix, _) = sun_matrix(to_sun(), target, 20.0, SIZE);
             matrix.project_point3(Vec3::ONE).truncate() * SIZE as f32 / 2.0
         };
         let shift = position(Vec3::new(3.3, 0.0, 1.7)) - position(Vec3::ZERO);

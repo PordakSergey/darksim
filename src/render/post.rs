@@ -153,17 +153,13 @@ impl PostProcess {
         cmd: vk::CommandBuffer,
         targets: &Targets,
         output: vk::ImageView,
+        // Размер окна. Картинка мира бывает меньше, тогда она растягивается.
+        window: vk::Extent2D,
     ) {
         self.composite.bind(device, cmd);
         self.composite
             .bind_sets(device, cmd, &[targets.hdr_set, targets.bloom_sets[0]]);
-        draw_fullscreen(
-            device,
-            cmd,
-            output,
-            targets.hdr.extent,
-            vk::AttachmentLoadOp::DONT_CARE,
-        );
+        draw_fullscreen(device, cmd, output, window, vk::AttachmentLoadOp::DONT_CARE);
     }
 
     pub fn destroy(&mut self, ctx: &Context) {

@@ -158,6 +158,7 @@ cargo run
 | `src/app/roster.rs` | список поселенцев справа |
 | `src/app/duty_table.rs` | таблица приоритетов работ (P) |
 | `src/app/settler_info.rs` | панель выбранного поселенца: нужды, умения, черты |
+| `src/app/graphics.rs` | настройки графики: общее качество и каждая отдельно |
 | `src/app/settings.rs` | настройки игрока, чтение и запись файла |
 | `src/ui/mod.rs` | `Ui`: текстовые панели и кнопки, место на экране, попадание мышью |
 | `src/world/camera.rs` | камера сверху: матрицы и луч через точку экрана |
@@ -223,6 +224,7 @@ cargo run
 | `src/render/post.rs` | проход 4: ореол и вывод в окно |
 | `src/render/text/mod.rs` | проход 5: текст поверх картинки |
 | `src/render/text/atlas.rs` | картинка со всеми буквами; новый символ добавь в `symbols` |
+| `src/render/quality.rs` | `Quality`: что рендер упрощает ради скорости |
 | `src/render/targets.rs` | промежуточные картинки размером с окно |
 | `src/render/globals.rs` | общие данные кадра для шейдеров: камера, солнце, туман, огни |
 | `src/render/geometry.rs` | `Instance`, группировка объектов, команды рисования |
@@ -311,7 +313,8 @@ cargo run
 ## Добавить настройку игрока
 
 1. Поле в `Settings` и его значение в `Default` (`src/app/settings.rs`). Старые файлы настроек прочитаются и без него.
-2. Пункт `Item` в `src/app/menu.rs`, на странице `Page::Settings`.
+2. Пункт `Item` в `src/app/menu.rs`, на странице `Page::Settings`, `Page::Graphics` или `Page::Screen`.
+   Настройка графики: поле в `Graphics` (`src/app/graphics.rs`), её значение в каждом `Preset` и поле в `Quality`, которое применяет `Renderer::set_quality`.
 3. Если её должны узнать окно или рендер, строка в `App::apply_settings`.
 
 Файл настроек: `%APPDATA%\simrust\settings.json`. Для проверок подменяй `APPDATA`, чтобы не портить настройки пользователя.

@@ -90,7 +90,7 @@ impl ScenePass {
         cmd: vk::CommandBuffer,
         view: &View,
         sky_color: [f32; 4],
-        geometry: &Geometry,
+        geometry: Option<&Geometry>,
         extras: Option<Extras>,
     ) {
         // Картинки общие для всех кадров: барьер ждёт, пока прошлый кадр
@@ -164,8 +164,10 @@ impl ScenePass {
             self.pipeline.bind_sets(device, cmd, &[view.set]);
             device.cmd_set_viewport(cmd, 0, &[viewport]);
             device.cmd_set_scissor(cmd, 0, &[area]);
-            geometry.draw(device, cmd);
-            if !view.is_mirror {
+            if let Some(geometry) = geometry {
+                geometry.draw(device, cmd);
+            }
+            if let Some(geometry) = geometry.filter(|_| !view.is_mirror) {
                 self.grass_pipeline.bind(device, cmd);
                 self.grass_pipeline.bind_sets(device, cmd, &[view.set]);
                 geometry.draw_grass(device, cmd);

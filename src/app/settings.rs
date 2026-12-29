@@ -5,6 +5,7 @@ use std::{fs, path::PathBuf, time::Duration};
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
+use super::graphics::Graphics;
 use crate::save::user_folder;
 
 /// Варианты предела FPS. `None`: без предела.
@@ -24,35 +25,14 @@ pub struct Settings {
     pub fps_limit: Option<u32>,
     pub fullscreen: bool,
     pub mouse_sensitivity: f32,
-    pub grass: GrassAmount,
+    /// В файле лежит рядом с остальными: так читаются и старые файлы, где из
+    /// графики была только трава.
+    #[serde(flatten)]
+    pub graphics: Graphics,
     /// Громкость в процентах: всего и отдельно ветра, моря, огня.
     pub volume: u32,
     pub ambience: u32,
     pub debug_panel: bool,
-}
-
-/// Сколько травы рисовать. Меньше: быстрее на слабых видеокартах.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum GrassAmount {
-    None,
-    Sparse,
-    Thick,
-}
-
-impl GrassAmount {
-    pub fn density(self) -> f32 {
-        match self {
-            Self::None => 0.0,
-            Self::Sparse => 0.4,
-            Self::Thick => 1.0,
-        }
-    }
-
-    /// Следующий вариант (`step` = 1) или предыдущий (-1), по кругу.
-    pub fn changed(self, step: i32) -> Self {
-        const ALL: [GrassAmount; 3] = [GrassAmount::None, GrassAmount::Sparse, GrassAmount::Thick];
-        ALL[(self as i32 + step).rem_euclid(3) as usize]
-    }
 }
 
 impl Default for Settings {
@@ -62,7 +42,7 @@ impl Default for Settings {
             fps_limit: None,
             fullscreen: false,
             mouse_sensitivity: 1.0,
-            grass: GrassAmount::Thick,
+            graphics: Graphics::default(),
             volume: 70,
             ambience: 70,
             debug_panel: false,
@@ -144,9 +124,13 @@ fn path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::graphics::GrassAmount;
 
     #[test]
     fn survives_saving_and_loading() {
+        let mut graphics = Graphics::default();
+        graphics.change_preset(1);
+        graphics.change_shadows(-1);
         let settings = Settings {
             vsync: false,
             fps_limit: Some(144),
@@ -154,7 +138,7 @@ mod tests {
             mouse_sensitivity: 1.75,
             volume: 30,
             ambience: 0,
-            grass: GrassAmount::Sparse,
+            graphics,
             debug_panel: true,
         };
         let text = serde_json::to_string(&settings).unwrap();
@@ -166,7 +150,10 @@ mod tests {
         let old = Settings::parse(r#"{"vsync": false, "unknown": 1}"#).unwrap();
         assert!(!old.vsync);
         assert_eq!(old.mouse_sensitivity, 1.0);
-        assert_eq!(old.grass, GrassAmount::Thick);
+        assert_eq!(old.graphics, Graphics::default());
+        let old = Settings::parse(r#"{"grass": "Sparse", "volume": 30}"#).unwrap();
+        assert_eq!(old.graphics.grass, GrassAmount::Sparse);
+        assert_eq!((old.volume, old.graphics.reflections), (30, true));
         let odd = Settings::parse(r#"{"mouse_sensitivity": 900, "fps_limit": 0}"#).unwrap();
         assert_eq!(odd.mouse_sensitivity, MAX_SENSITIVITY);
         assert_eq!(odd.fps_limit, Some(10));

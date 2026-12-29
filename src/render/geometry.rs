@@ -1,7 +1,7 @@
 //! Что рисовать: превращает `Scene` в списки для видеокарты.
 //! Одна и та же геометрия рисуется дважды: в карту теней и на экран.
 
-use std::mem::offset_of;
+use std::{mem::offset_of, ops::Range};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
@@ -223,6 +223,8 @@ pub struct Geometry<'a> {
     pub first_roof: u32,
     pub instances: vk::Buffer,
     pub draw_calls: &'a [DrawCall],
+    /// Рисовать половину карточек с листьями.
+    pub sparse_foliage: bool,
 }
 
 impl Geometry<'_> {
@@ -237,7 +239,15 @@ impl Geometry<'_> {
     pub fn draw_grass(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         for (kind, instances, count) in self.grass.iter().flat_map(|grass| grass.batches()) {
             let mesh = &self.meshes[kind as usize];
-            draw_mesh(device, cmd, mesh, instances, 0, count);
+            self.draw_mesh(device, cmd, mesh, instances, 0..count);
+        }
+    }
+
+    fn index_count(&self, mesh: &GpuMesh) -> u32 {
+        if self.sparse_foliage {
+            mesh.sparse_count
+        } else {
+            mesh.index_count
         }
     }
 
@@ -255,7 +265,7 @@ impl Geometry<'_> {
         let roofs = self.roofs.visible().map(|(mesh, _)| (mesh, 1));
         let mut counts = Counts::default();
         for (mesh, count) in objects.chain(terrain).chain(grass).chain(roofs) {
-            let triangles = mesh.index_count / 3;
+            let triangles = self.index_count(mesh) / 3;
             counts.draw_calls += 1;
             counts.instances += count;
             counts.triangles += u64::from(triangles) * u64::from(count);
@@ -279,21 +289,15 @@ impl Geometry<'_> {
 
     fn draw_roofs(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         for (mesh, number) in self.roofs.visible() {
-            draw_mesh(
-                device,
-                cmd,
-                mesh,
-                self.instances,
-                self.first_roof + number,
-                1,
-            );
+            let first = self.first_roof + number;
+            self.draw_mesh(device, cmd, mesh, self.instances, first..first + 1);
         }
     }
 
     fn draw_terrain(&self, device: &ash::Device, cmd: vk::CommandBuffer) {
         if let Some(terrain) = self.terrain {
             for mesh in terrain.meshes() {
-                draw_mesh(device, cmd, mesh, terrain.instance.handle, 0, 1);
+                self.draw_mesh(device, cmd, mesh, terrain.instance.handle, 0..1);
             }
         }
     }
@@ -307,23 +311,26 @@ impl Geometry<'_> {
         for call in self.draw_calls {
             let mesh = &self.meshes[call.mesh as usize];
             if filter(call.mesh, mesh) {
-                draw_mesh(device, cmd, mesh, self.instances, call.first, call.count);
+                let numbers = call.first..call.first + call.count;
+                self.draw_mesh(device, cmd, mesh, self.instances, numbers);
             }
         }
     }
-}
 
-fn draw_mesh(
-    device: &ash::Device,
-    cmd: vk::CommandBuffer,
-    mesh: &GpuMesh,
-    instances: vk::Buffer,
-    first: u32,
-    count: u32,
-) {
-    unsafe {
-        device.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertices.handle, instances], &[0, 0]);
-        device.cmd_bind_index_buffer(cmd, mesh.indices.handle, 0, vk::IndexType::UINT32);
-        device.cmd_draw_indexed(cmd, mesh.index_count, count, 0, 0, first);
+    /// `numbers`: какие строки буфера `instances` рисовать.
+    fn draw_mesh(
+        &self,
+        device: &ash::Device,
+        cmd: vk::CommandBuffer,
+        mesh: &GpuMesh,
+        instances: vk::Buffer,
+        numbers: Range<u32>,
+    ) {
+        let (count, first) = (numbers.len() as u32, numbers.start);
+        unsafe {
+            device.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertices.handle, instances], &[0, 0]);
+            device.cmd_bind_index_buffer(cmd, mesh.indices.handle, 0, vk::IndexType::UINT32);
+            device.cmd_draw_indexed(cmd, self.index_count(mesh), count, 0, 0, first);
+        }
     }
 }

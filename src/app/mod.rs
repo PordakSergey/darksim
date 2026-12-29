@@ -6,6 +6,7 @@
 mod build_tool;
 mod debug_info;
 mod duty_table;
+mod graphics;
 mod input;
 mod menu;
 mod roster;
@@ -891,7 +892,9 @@ impl App {
             Outcome::Nothing | Outcome::PageTurned => {}
             Outcome::SettingsChanged => {
                 self.settings.save();
-                self.apply_settings();
+                if let Err(error) = self.apply_settings() {
+                    self.fail(event_loop, error);
+                }
             }
             Outcome::Close => self.menu = None,
             Outcome::Save => {
@@ -918,15 +921,15 @@ impl App {
     }
 
     /// Передаёт настройки окну и рендеру. Остальные читаются прямо в кадре.
-    fn apply_settings(&mut self) {
+    fn apply_settings(&mut self) -> Result<()> {
         self.audio.set_volume(volume(&self.settings));
         let Some(running) = &mut self.running else {
-            return;
+            return Ok(());
         };
         running.renderer.set_vsync(self.settings.vsync);
         running
             .renderer
-            .set_grass_density(self.settings.grass.density());
+            .set_quality(self.settings.graphics.quality())?;
         let window = &running.window;
         if window.fullscreen().is_some() != self.settings.fullscreen {
             // Окно без рамки во весь экран: видеорежим монитора не меняется.
@@ -936,6 +939,7 @@ impl App {
                 .then_some(Fullscreen::Borderless(None));
             window.set_fullscreen(mode);
         }
+        Ok(())
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
@@ -1023,7 +1027,9 @@ impl ApplicationHandler for App {
         match Self::start(event_loop, &self.scene, &self.settings) {
             Ok(running) => {
                 self.running = Some(running);
-                self.apply_settings();
+                if let Err(error) = self.apply_settings() {
+                    self.fail(event_loop, error);
+                }
             }
             Err(error) => self.fail(event_loop, error),
         }

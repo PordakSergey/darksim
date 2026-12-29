@@ -27,6 +27,7 @@ mod mesh;
 mod model;
 mod pipeline;
 mod post;
+mod quality;
 mod roof;
 mod scene_pass;
 mod shadow;
@@ -82,6 +83,7 @@ use crate::{
 
 pub use globals::MAX_LIGHTS;
 pub use gpu_timer::PASSES;
+pub use quality::Quality;
 pub use stats::RenderStats;
 
 /// Сколько кадров готовится одновременно.
@@ -124,7 +126,7 @@ pub struct Renderer {
     relief: Option<Relief>,
     grass: Option<Grass>,
     roofs: Roofs,
-    grass_density: f32,
+    quality: Quality,
     frames: Vec<FrameData>,
     current_frame: usize,
     /// Держит окно живым: surface внутри `ctx` ссылается на него.
@@ -136,7 +138,7 @@ impl Renderer {
     pub fn new(window: Arc<Window>, vsync: bool) -> Result<Self> {
         let mut ctx = Context::new(&window)?;
         let format = swapchain::choose_format(&ctx)?;
-        let shadow = ShadowMap::new(&mut ctx)?;
+        let shadow = ShadowMap::new(&mut ctx, Quality::BEST.shadow_size)?;
         let scene_pass = ScenePass::new(&ctx)?;
         let post = PostProcess::new(&ctx, format.format)?;
 
@@ -172,7 +174,7 @@ impl Renderer {
             let buffers = [&frame.globals, &frame.mirror_globals];
             for (&set, globals) in pair.iter().zip(buffers) {
                 descriptors::write_uniform(&ctx, set, 0, globals.handle);
-                descriptors::write_texture(&ctx, set, 1, shadow.image.views[0], shadow.sampler);
+                shadow.write_to(&ctx, set);
                 let mask_view = light_mask.image.views[0];
                 descriptors::write_texture(&ctx, set, 2, mask_view, light_mask.sampler);
                 let cover_view = cover_mask.image.views[0];
@@ -206,7 +208,7 @@ impl Renderer {
             relief: None,
             grass: None,
             roofs: Roofs::new()?,
-            grass_density: 1.0,
+            quality: Quality::BEST,
             frames,
             current_frame: 0,
             window,
@@ -229,7 +231,7 @@ impl Renderer {
             old.destroy(&mut self.ctx);
         }
         let tufts = grow_grass(map, &relief);
-        let density = self.grass_density;
+        let density = self.quality.grass;
         let grass = Grass::upload(&mut self.ctx, self.command_pool, &tufts, density)?;
         self.grass = Some(grass);
         self.relief = Some(relief);
@@ -272,12 +274,25 @@ impl Renderer {
             .write(&mut self.ctx, self.command_pool, &scene.cover_mask())
     }
 
-    /// Какую долю травы рисовать: 0 никакой, 1 всю.
-    pub fn set_grass_density(&mut self, density: f32) {
-        self.grass_density = density;
+    /// Меняет качество картинки. Можно вызывать на ходу: пересоздаётся только
+    /// то, что изменилось.
+    pub fn set_quality(&mut self, quality: Quality) -> Result<()> {
+        let old = std::mem::replace(&mut self.quality, quality);
         if let Some(grass) = &mut self.grass {
-            grass.density = density;
+            grass.density = quality.grass;
         }
+        if old.scale != quality.scale {
+            self.needs_resize = true;
+        }
+        if old.shadow_size != quality.shadow_size {
+            self.ctx.wait_idle();
+            self.shadow.resize(&mut self.ctx, quality.shadow_size)?;
+            for frame in &self.frames {
+                self.shadow.write_to(&self.ctx, frame.set);
+                self.shadow.write_to(&self.ctx, frame.mirror_set);
+            }
+        }
+        Ok(())
     }
 
     /// Сообщает, что размер окна изменился.
@@ -328,7 +343,8 @@ impl Renderer {
         let size = self.window.inner_size();
         if let Some(swapchain) = Swapchain::new(&mut self.ctx, self.format, size, self.vsync, old)?
         {
-            let targets = Targets::new(&mut self.ctx, &self.post, swapchain.extent)?;
+            let size = self.quality.scaled(swapchain.extent);
+            let targets = Targets::new(&mut self.ctx, &self.post, size)?;
             self.water
                 .set_reflection(&self.ctx, targets.reflection.views[0]);
             self.screen = Some(Screen { swapchain, targets });
@@ -382,7 +398,7 @@ impl Renderer {
         self.timer.read(&self.ctx.device, self.current_frame)?;
 
         // 3. Записываем данные кадра и команды.
-        let globals = Globals::new(scene, camera, swapchain.aspect());
+        let globals = Globals::new(scene, camera, swapchain.aspect(), self.shadow.size());
         frame.globals.write(&[globals])?;
         frame.mirror_globals.write(&[globals.mirrored()])?;
         let (mut instances, draw_calls) = collect_instances(scene, camera);
@@ -403,6 +419,7 @@ impl Renderer {
             first_roof,
             instances: frame.instances.handle,
             draw_calls: &draw_calls,
+            sparse_foliage: self.quality.sparse_foliage,
         };
         self.counts = Counts {
             lights: globals.light_count(),
@@ -418,8 +435,9 @@ impl Renderer {
         unsafe { device.begin_command_buffer(cmd, &begin)? };
         let number = self.current_frame;
         self.timer.start(device, cmd, number);
+        let casters = self.quality.shadow_size.map(|_| &geometry);
         self.shadow
-            .record(device, cmd, &globals.shadow_push(), &geometry);
+            .record(device, cmd, &globals.shadow_push(), casters);
         self.timer.mark(device, cmd, number, 1);
         let mirror = View {
             color: &targets.reflection,
@@ -428,8 +446,10 @@ impl Renderer {
             is_mirror: true,
         };
         let mirror_sky = globals.reflected_sky_color();
+        // Без отражений в зеркале остаётся одно небо.
+        let reflected = self.quality.reflections.then_some(&geometry);
         self.scene_pass
-            .record(device, cmd, &mirror, mirror_sky, &geometry, None);
+            .record(device, cmd, &mirror, mirror_sky, reflected, None);
         self.timer.mark(device, cmd, number, 2);
         let direct = View {
             color: &targets.hdr,
@@ -445,7 +465,7 @@ impl Renderer {
             cmd,
             &direct,
             sky,
-            &geometry,
+            Some(&geometry),
             Some(Extras {
                 water: &self.water,
                 fire: &self.fire,
@@ -463,7 +483,7 @@ impl Renderer {
             &[target.barrier(State::COLOR.discarded(), State::COLOR)],
         );
         self.post
-            .record_composite(device, cmd, targets, target.view);
+            .record_composite(device, cmd, targets, target.view, swapchain.extent);
         if !glyphs.is_empty() {
             // Текст ложится поверх картинки, поэтому ждём, пока она допишется.
             transition(device, cmd, &[target.barrier(State::COLOR, State::COLOR)]);

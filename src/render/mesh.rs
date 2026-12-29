@@ -31,6 +31,8 @@ pub struct MeshData {
     pub vertices: Vec<Vertex>,
     /// Каждые три индекса задают треугольник. Так общие вершины не повторяются.
     pub indices: Vec<u32>,
+    /// Сколько индексов в конце можно не рисовать: это половина карточек с листьями.
+    pub optional: usize,
 }
 
 impl MeshData {
@@ -180,6 +182,8 @@ pub struct GpuMesh {
     pub vertices: Buffer,
     pub indices: Buffer,
     pub index_count: u32,
+    /// Сколько индексов рисовать, когда игрок выбрал редкую листву.
+    pub sparse_count: u32,
     /// Есть ли листва: её тень рисуется с просветами.
     pub is_leafy: bool,
 }
@@ -202,6 +206,7 @@ impl GpuMesh {
                 vk::BufferUsageFlags::INDEX_BUFFER,
             )?,
             index_count: data.indices.len() as u32,
+            sparse_count: (data.indices.len() - data.optional) as u32,
             is_leafy: data.is_leafy(),
         })
     }

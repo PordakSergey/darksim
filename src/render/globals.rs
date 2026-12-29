@@ -44,12 +44,18 @@ pub struct Globals {
 }
 
 impl Globals {
-    pub fn new(scene: &Scene, camera: &Camera, aspect: f32) -> Self {
+    /// `shadow_size`: сторона карты теней в пикселях.
+    pub fn new(scene: &Scene, camera: &Camera, aspect: f32, shadow_size: u32) -> Self {
         let sky = Sky::at(scene.time);
         let wind = scene.wind;
         let leaves = scene.leaves();
         let direction = wind.direction();
-        let (sun_view_proj, texel) = sun_matrix(sky.to_light, camera.target(), camera.distance());
+        let (sun_view_proj, texel) = sun_matrix(
+            sky.to_light,
+            camera.target(),
+            camera.distance(),
+            shadow_size,
+        );
 
         let mut lights = [GpuLight::zeroed(); MAX_LIGHTS];
         let nearest = nearest_lights(scene, camera);
@@ -129,7 +135,12 @@ mod tests {
     /// а точка над водой в зеркале там, где была бы её копия под водой.
     #[test]
     fn mirror_keeps_the_water_level_in_place() {
-        let globals = Globals::new(&Scene::generate(1, Default::default()), &Camera::new(), 1.5);
+        let globals = Globals::new(
+            &Scene::generate(1, Default::default()),
+            &Camera::new(),
+            1.5,
+            4096,
+        );
         let [direct, mirror] =
             [globals, globals.mirrored()].map(|g| Mat4::from_cols_array_2d(&g.view_proj));
         let on_water = Vec3::new(3.0, 0.0, -4.0);
@@ -142,7 +153,12 @@ mod tests {
 
     #[test]
     fn cursed_trees_become_lights() {
-        let globals = Globals::new(&Scene::generate(1, Default::default()), &Camera::new(), 1.0);
+        let globals = Globals::new(
+            &Scene::generate(1, Default::default()),
+            &Camera::new(),
+            1.0,
+            4096,
+        );
         let count = globals.light_count[0] as usize;
         assert!((1..=MAX_LIGHTS).contains(&count));
         assert!(globals.lights[..count].iter().all(|l| l.position[3] > 0.0));

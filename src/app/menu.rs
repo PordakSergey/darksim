@@ -1,10 +1,7 @@
 //! Меню: главное при запуске и меню паузы (Esc). Настройки и список сохранений
 //! на отдельных страницах. Пока меню открыто, игра на паузе.
 
-use super::{
-    settings::{GrassAmount, Settings},
-    thing_info::moment_text,
-};
+use super::{graphics::Preset, settings::Settings, thing_info::moment_text};
 use crate::{
     save::{Moment, Saves, Slot},
     ui::{Anchor, Line, Panel, Tone},
@@ -20,15 +17,24 @@ enum Item {
     Load(Slot),
     /// Открыть страницу настроек.
     Settings,
+    /// Открыть страницу графики или экрана.
+    Graphics,
+    Screen,
     Volume,
     Ambience,
     Vsync,
     FpsLimit,
     Fullscreen,
+    /// Общее качество: меняет все пункты графики под ним.
+    Quality,
+    Shadows,
+    Foliage,
     Grass,
+    Reflections,
+    Sharpness,
     Sensitivity,
     DebugPanel,
-    /// Вернуться на первую страницу.
+    /// Вернуться на страницу назад.
     Back,
     /// Из игры в главное меню.
     Leave,
@@ -44,6 +50,9 @@ enum Page {
     Pause,
     Saves,
     Settings,
+    /// Страницы внутри настроек.
+    Graphics,
+    Screen,
 }
 
 impl Page {
@@ -53,6 +62,8 @@ impl Page {
             Self::Pause => "Пауза",
             Self::Saves => "Загрузить",
             Self::Settings => "Настройки",
+            Self::Graphics => "Графика",
+            Self::Screen => "Экран",
         }
     }
 
@@ -76,16 +87,24 @@ impl Page {
                 Item::Quit,
             ],
             Self::Settings => &[
+                Item::Graphics,
+                Item::Screen,
                 Item::Volume,
                 Item::Ambience,
-                Item::Vsync,
-                Item::FpsLimit,
-                Item::Fullscreen,
-                Item::Grass,
                 Item::Sensitivity,
                 Item::DebugPanel,
                 Item::Back,
             ],
+            Self::Graphics => &[
+                Item::Quality,
+                Item::Shadows,
+                Item::Foliage,
+                Item::Grass,
+                Item::Reflections,
+                Item::Sharpness,
+                Item::Back,
+            ],
+            Self::Screen => &[Item::Fullscreen, Item::Vsync, Item::FpsLimit, Item::Back],
         }
     }
 
@@ -95,7 +114,14 @@ impl Page {
             Self::Title => &[],
             Self::Pause => &["Мышь или стрелки: выбрать", "Esc: вернуться в игру"],
             Self::Saves => &["Мышь или стрелки: выбрать", "Esc: назад"],
-            Self::Settings => &["Мышь или стрелки: выбрать и изменить", "Esc: назад"],
+            Self::Settings | Self::Screen => {
+                &["Мышь или стрелки: выбрать и изменить", "Esc: назад"]
+            }
+            Self::Graphics => &[
+                "Чем ниже качество, тем выше FPS",
+                "Мышь или стрелки: выбрать и изменить",
+                "Esc: назад",
+            ],
         }
     }
 }
@@ -165,18 +191,20 @@ impl Menu {
         Outcome::PageTurned
     }
 
-    /// Esc: на первую страницу, а оттуда в игру. Из главного меню идти некуда.
+    /// Esc: на страницу назад, а с первой в игру. Из главного меню идти некуда.
     pub fn back(&mut self) -> Outcome {
         match self.page {
             Page::Title => Outcome::Nothing,
             Page::Pause => Outcome::Close,
-            Page::Saves | Page::Settings => {
+            Page::Saves | Page::Settings | Page::Graphics | Page::Screen => {
                 // Стоим на том же пункте, с которого ушли.
-                let entrance = match self.page {
-                    Page::Saves => Item::Saves,
-                    _ => Item::Settings,
+                let (page, entrance) = match self.page {
+                    Page::Saves => (self.root, Item::Saves),
+                    Page::Graphics => (Page::Settings, Item::Graphics),
+                    Page::Screen => (Page::Settings, Item::Screen),
+                    _ => (self.root, Item::Settings),
                 };
-                self.page = self.root;
+                self.page = page;
                 let place = self.page.items().iter().position(|&item| item == entrance);
                 self.selected = place.unwrap_or(0);
                 Outcome::PageTurned
@@ -211,6 +239,8 @@ impl Menu {
             Item::Continue => Outcome::Close,
             Item::Quit => Outcome::Quit,
             Item::Settings => self.open(Page::Settings),
+            Item::Graphics => self.open(Page::Graphics),
+            Item::Screen => self.open(Page::Screen),
             Item::Saves => self.open(Page::Saves),
             Item::NewGame => Outcome::NewGame,
             Item::Leave => Outcome::Leave,
@@ -233,6 +263,8 @@ impl Menu {
             | Item::Save
             | Item::Load(_)
             | Item::Settings
+            | Item::Graphics
+            | Item::Screen
             | Item::Back
             | Item::Quit => {}
             Item::Volume => settings.volume = Settings::changed_volume(settings.volume, step),
@@ -242,7 +274,12 @@ impl Menu {
             Item::Vsync => settings.vsync = !settings.vsync,
             Item::FpsLimit => settings.change_fps_limit(step),
             Item::Fullscreen => settings.fullscreen = !settings.fullscreen,
-            Item::Grass => settings.grass = settings.grass.changed(step),
+            Item::Quality => settings.graphics.change_preset(step),
+            Item::Shadows => settings.graphics.change_shadows(step),
+            Item::Foliage => settings.graphics.change_foliage(step),
+            Item::Grass => settings.graphics.change_grass(step),
+            Item::Reflections => settings.graphics.reflections = !settings.graphics.reflections,
+            Item::Sharpness => settings.graphics.change_sharpness(step),
             Item::Sensitivity => settings.change_sensitivity(step),
             Item::DebugPanel => settings.debug_panel = !settings.debug_panel,
         }
@@ -301,6 +338,8 @@ impl Menu {
             Item::Quit if self.root == Page::Title => return "Выход".to_owned(),
             Item::Quit => return "Выйти из игры".to_owned(),
             Item::Settings => return "Настройки".to_owned(),
+            Item::Graphics => return "Графика".to_owned(),
+            Item::Screen => return "Экран".to_owned(),
             Item::Back => return "Назад".to_owned(),
             Item::Save => return "Сохранить (F6)".to_owned(),
             Item::Load(slot) => {
@@ -326,14 +365,18 @@ impl Menu {
                     .map_or_else(|| "нет".to_owned(), |limit| limit.to_string()),
             ),
             Item::Fullscreen => ("Полный экран", on_off(settings.fullscreen)),
-            Item::Grass => {
-                let amount = match settings.grass {
-                    GrassAmount::None => "нет",
-                    GrassAmount::Sparse => "редкая",
-                    GrassAmount::Thick => "густая",
-                };
-                ("Трава", amount.to_owned())
+            Item::Quality => {
+                let preset = settings.graphics.preset();
+                ("Качество", preset.map_or("своё", Preset::name).to_owned())
             }
+            Item::Shadows => ("Тени", settings.graphics.shadows.name().to_owned()),
+            Item::Foliage => ("Листва", settings.graphics.foliage.name().to_owned()),
+            Item::Grass => ("Трава", settings.graphics.grass.name().to_owned()),
+            Item::Reflections => ("Отражения в воде", on_off(settings.graphics.reflections)),
+            Item::Sharpness => (
+                "Чёткость картинки",
+                settings.graphics.sharpness.name().to_owned(),
+            ),
             Item::Sensitivity => (
                 "Чувствительность мыши",
                 format!("{:.2}", settings.mouse_sensitivity),
@@ -355,7 +398,10 @@ mod tests {
     /// Меню, где выбран этот пункт, на какой бы странице он ни был.
     fn select(item: Item) -> Menu {
         let mut menu = Menu::default();
-        for page in [Page::Pause, Page::Settings] {
+        for page in [Page::Pause, Page::Settings, Page::Graphics, Page::Screen] {
+            if item == Item::Back && page != Page::Settings {
+                continue;
+            }
             if let Some(index) = page.items().iter().position(|&other| other == item) {
                 menu.page = page;
                 assert!(menu.select_line(index + HEADER));
@@ -389,6 +435,32 @@ mod tests {
         assert_eq!(back.activate(&mut settings), Outcome::PageTurned);
         assert_eq!(back.page, Page::Pause);
         assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn graphics_and_screen_are_pages_inside_settings() {
+        let mut settings = Settings::default();
+        for (entrance, inside) in [
+            (Item::Graphics, "Тени"),
+            (Item::Screen, "Вертикальная синхронизация"),
+        ] {
+            let mut menu = select(entrance);
+            assert_eq!(menu.activate(&mut settings), Outcome::PageTurned);
+            let lines = menu.panel(&settings).lines;
+            assert!(lines.iter().any(|line| line.text.starts_with(inside)));
+            assert_eq!(menu.back(), Outcome::PageTurned);
+            assert_eq!((menu.page, menu.item()), (Page::Settings, entrance));
+            assert_eq!(menu.back(), Outcome::PageTurned);
+            assert_eq!(menu.page, Page::Pause);
+        }
+        // Общее качество меняет остальные пункты, а они его.
+        let mut quality = select(Item::Quality);
+        let text = |settings: &Settings| select(Item::Quality).item_text(Item::Quality, settings);
+        assert!(text(&settings).contains("высокое"));
+        assert_eq!(quality.activate(&mut settings), Outcome::SettingsChanged);
+        assert!(text(&settings).contains("низкое") && !settings.graphics.reflections);
+        select(Item::Reflections).activate(&mut settings);
+        assert!(text(&settings).contains("своё"));
     }
 
     #[test]
