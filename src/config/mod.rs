@@ -16,6 +16,7 @@ mod skills;
 mod sleep;
 mod time;
 mod warmth;
+mod weather;
 mod work;
 
 use std::{
@@ -37,6 +38,7 @@ pub use skills::SkillsConfig;
 pub use sleep::SleepConfig;
 pub use time::TimeConfig;
 pub use warmth::WarmthConfig;
+pub use weather::{ChancesConfig, WeatherConfig};
 pub use work::WorkConfig;
 
 const FOLDER: &str = "config";
@@ -66,6 +68,7 @@ pub struct Config {
     pub fishing: FishingConfig,
     pub seasons: SeasonsConfig,
     pub warmth: WarmthConfig,
+    pub weather: WeatherConfig,
 }
 
 impl Default for Config {
@@ -106,6 +109,7 @@ impl Config {
             fishing: read_section(folder, &mut problems),
             seasons: read_section(folder, &mut problems),
             warmth: read_section(folder, &mut problems),
+            weather: read_section(folder, &mut problems),
         };
         (config, problems)
     }

@@ -3,7 +3,7 @@
 //! Кадр состоит из проходов, каждый использует результат предыдущего:
 //! 1. `shadow`: что видит солнце (карта теней);
 //! 2. `scene_pass` с зеркальной камерой: отражение для воды;
-//! 3. `scene_pass` с обычной: мир с тенями и светом, затем `water`, `fire` и `smoke`;
+//! 3. `scene_pass` с обычной: мир с тенями и светом, затем `water`, `fire`, `smoke` и `rain`;
 //! 4. `post`: ореол вокруг магии и вывод в окно;
 //! 5. `text`: текст поверх картинки, если он есть.
 //!
@@ -28,6 +28,7 @@ mod model;
 mod pipeline;
 mod post;
 mod quality;
+mod rain;
 mod roof;
 mod scene_pass;
 mod shadow;
@@ -61,7 +62,8 @@ use self::{
     image::{State, transition},
     map_texture::MapTexture,
     mesh::{GpuMesh, MeshData},
-    post::PostProcess,
+    post::{CompositePush, PostProcess},
+    rain::{Rain, RainPass},
     roof::Roofs,
     scene_pass::{Extras, ScenePass, View},
     shadow::ShadowMap,
@@ -110,6 +112,7 @@ pub struct Renderer {
     scene_pass: ScenePass,
     fire: FirePass,
     smoke: SmokePass,
+    rain: RainPass,
     post: PostProcess,
     text: TextPass,
     timer: GpuTimer,
@@ -155,6 +158,7 @@ impl Renderer {
         let cover_mask = MapTexture::new(&mut ctx, command_pool, "закрытые клетки", MAP_SIZE)?;
         let fire = FirePass::new(&ctx, scene_pass.set_layout)?;
         let smoke = SmokePass::new(&ctx, scene_pass.set_layout)?;
+        let rain = RainPass::new(&ctx, scene_pass.set_layout)?;
         let water = Water::new(&mut ctx, command_pool, scene_pass.set_layout)?;
         let meshes = MeshKind::ALL
             .iter()
@@ -196,6 +200,7 @@ impl Renderer {
             scene_pass,
             fire,
             smoke,
+            rain,
             post,
             text,
             timer,
@@ -473,6 +478,8 @@ impl Renderer {
                 fires: &fires,
                 smoke: &self.smoke,
                 smokes: &smokes,
+                rain_pass: &self.rain,
+                rain: &Rain::new(scene, camera),
             }),
         );
         self.timer.mark(device, cmd, number, 3);
@@ -489,7 +496,7 @@ impl Renderer {
             targets,
             target.view,
             swapchain.extent,
-            self.quality.smoothing,
+            CompositePush::new(self.quality.smoothing, scene),
         );
         if !glyphs.is_empty() {
             // Текст ложится поверх картинки, поэтому ждём, пока она допишется.
@@ -579,6 +586,7 @@ impl Drop for Renderer {
         self.text.destroy(ctx);
         self.post.destroy(ctx);
         self.roofs.destroy(ctx);
+        self.rain.destroy(ctx);
         self.smoke.destroy(ctx);
         self.fire.destroy(ctx);
         self.scene_pass.destroy(ctx);

@@ -10,6 +10,7 @@ use super::{
     geometry::{Geometry, VertexInput},
     image::{HDR_FORMAT, Image, State, transition},
     pipeline::{Blend, Pipeline, PipelineDesc},
+    rain::{Rain, RainPass},
     smoke::{SmokePass, SmokePush},
     water::Water,
 };
@@ -38,6 +39,8 @@ pub struct Extras<'a> {
     pub fires: &'a [FirePush],
     pub smoke: &'a SmokePass,
     pub smokes: &'a [SmokePush],
+    pub rain_pass: &'a RainPass,
+    pub rain: &'a Rain,
 }
 
 pub struct ScenePass {
@@ -176,6 +179,7 @@ impl ScenePass {
                 extras.water.draw(device, cmd, view.set);
                 extras.fire.draw(device, cmd, view.set, extras.fires);
                 extras.smoke.draw(device, cmd, view.set, extras.smokes);
+                extras.rain_pass.draw(device, cmd, view.set, extras.rain);
             }
             device.cmd_end_rendering(cmd);
         }

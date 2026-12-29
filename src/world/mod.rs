@@ -28,6 +28,7 @@ mod time;
 mod trees;
 mod walking;
 mod water_plants;
+mod weather;
 mod wind;
 mod work;
 
@@ -49,4 +50,5 @@ pub use sky::Sky;
 pub use sounds::{Sound, SoundEvent, Surface};
 pub use structures::{Design, MASK_SIZE, Material, RoofGroup, Room, Structure};
 pub use water_plants::grow as grow_water_plants;
+pub use weather::Conditions;
 pub use work::Promotion;

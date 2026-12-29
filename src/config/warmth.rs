@@ -22,6 +22,7 @@ pub struct WarmthConfig {
 #[serde(deny_unknown_fields)]
 pub struct RoomConfig {
     pub shelter: f32,
+    pub shade: f32,
     pub limit: f32,
     pub wood: f32,
     pub stone: f32,

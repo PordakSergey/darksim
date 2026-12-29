@@ -1,7 +1,6 @@
-//! Времена года: какой сейчас день, сколько градусов и лежит ли снег.
+//! Времена года: какой сейчас день и сколько градусов.
 
 mod leaves;
-mod snowfall;
 
 use std::f32::consts::{PI, TAU};
 
@@ -39,17 +38,6 @@ pub struct Date {
     pub day: u32,
 }
 
-/// Снег. Накапливается в мороз и тает в тепло, поэтому его нельзя просто
-/// вычислить по часам, как положение солнца.
-#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Snow {
-    /// Сколько лежит: 0 нисколько, 1 сплошь.
-    pub cover: f32,
-    /// Насколько сильно идёт, от 0 до 1.
-    pub falling: f32,
-}
-
 /// Сколько дней прошло от начала весны первого года.
 fn days_since_spring(time: DayTime, config: &SeasonsConfig) -> f32 {
     let before = config.start_season as u32 * config.season_days + config.start_day - 1;
@@ -64,8 +52,8 @@ pub fn date(time: DayTime, config: &SeasonsConfig) -> Date {
     }
 }
 
-/// Температура на улице, градусы.
-pub fn temperature(time: DayTime, config: &SeasonsConfig) -> f32 {
+/// Какая температура обычна для этого часа, градусы. Погода её ещё изменит.
+pub fn seasonal_temperature(time: DayTime, config: &SeasonsConfig) -> f32 {
     // Отсчёт от середины весны: от середины до середины температура плавно
     // меняется от одного среднего к другому.
     let position = days_since_spring(time, config) / config.season_days as f32 - 0.5;
@@ -86,43 +74,12 @@ impl Scene {
     }
 
     pub fn outdoor_temperature(&self) -> f32 {
-        temperature(self.time, &self.config.seasons)
-    }
-
-    /// Снег, ягоды, рыба, грядки и огонь в очагах. `hours`: сколько прошло игровых часов.
-    pub(super) fn update_weather(&mut self, hours: f32) {
-        let config = self.config.clone();
-        let outdoors = self.outdoor_temperature();
-        let is_frost = outdoors < 0.0;
-        let change = if is_frost {
-            hours / config.seasons.snow.cover_hours
-        } else {
-            -hours / config.seasons.snow.melt_hours
-        };
-        self.snow.cover = (self.snow.cover + change).clamp(0.0, 1.0);
-        // Пока снег не лёг, он валит. Потом лишь немного сыплет.
-        let falling = match is_frost {
-            true if self.snow.cover < 1.0 => 1.0,
-            true => 0.3,
-            false => 0.0,
-        };
-        let step = hours * 2.0; // начинается и стихает за полчаса
-        self.snow.falling += (falling - self.snow.falling).clamp(-step, step);
-
-        let berries = &config.hunger.berries;
-        if self.snow.cover > 0.5 {
-            self.bushes.freeze(berries.regrow_hours);
-        } else if outdoors > berries.grow_above {
-            self.bushes.grow(hours);
-        }
-        let share = if is_frost {
-            config.fishing.frost_percent as f32 / 100.0
-        } else {
-            1.0
-        };
-        self.fishery.wait(hours * share);
-        self.burn_hearths(hours);
-        self.grow_fields(hours);
+        let usual = seasonal_temperature(self.time, &self.config.seasons);
+        let config = &self.config.weather;
+        let warmer = config.heat.warmer * self.weather.heat;
+        let cooler = config.rain.cooler * self.weather.rain;
+        // До мороза дождь не остудит: иначе он тут же стал бы снегом.
+        (usual + warmer - cooler).max(usual.min(0.5))
     }
 }
 
@@ -157,17 +114,17 @@ mod tests {
     fn temperature_is_smooth_and_follows_the_seasons() {
         let config = Config::default().seasons;
         let mut time = DayTime::new(0.0);
-        let mut previous = temperature(time, &config);
+        let mut previous = seasonal_temperature(time, &config);
         let (mut low, mut high) = (previous, previous);
         for _ in 0..12 * 24 {
             time.advance(1.0, 24.0); // час
-            let now = temperature(time, &config);
+            let now = seasonal_temperature(time, &config);
             assert!((now - previous).abs() < 3.0, "{previous} {now}");
             (low, high) = (low.min(now), high.max(now));
             previous = now;
         }
         assert!(low < -14.0 && high > 24.0, "{low} {high}");
-        assert!(temperature(noon(0), &config) > config.temperature.winter + 15.0);
+        assert!(seasonal_temperature(noon(0), &config) > config.temperature.winter + 15.0);
     }
 
     #[test]

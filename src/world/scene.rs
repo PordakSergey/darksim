@@ -20,13 +20,13 @@ use super::{
     light::Light,
     map::{self, MAP_SIZE, Map},
     picking::{Aabb, Ray},
-    seasons::Snow,
     settlers::{Settler, SettlerId},
     sky::Sky,
     sounds::SoundEvent,
     structures::{Room, Structure, Structures},
     time::DayTime,
     trees,
+    weather::{Snow, Weather},
     wind::Wind,
     work::{Promotion, Work},
 };
@@ -419,6 +419,8 @@ pub struct Scene {
     pub plan: Option<Plan>,
     pub time: DayTime,
     pub snow: Snow,
+    #[serde(default)]
+    pub weather: Weather,
     pub wind: Wind,
     next_id: u32,
 }
@@ -435,6 +437,7 @@ impl Scene {
         let share = scene.config.hunger.berries.bush_percent;
         scene.bushes = Bushes::plant(&scene.map, seed, share);
         scene.add_settlers(seed);
+        scene.weather.begin(seed);
         scene
     }
 
@@ -451,6 +454,10 @@ impl Scene {
         // В старых сохранениях характеров ещё не было.
         for settler in &mut self.settlers {
             settler.give_character(0);
+        }
+        // И погоды тоже.
+        if !self.weather.has_begun() {
+            self.weather.begin(self.next_id as i32);
         }
         Ok(())
     }
@@ -488,6 +495,7 @@ impl Scene {
             time: DayTime::new(config.time.start_hour),
             wind: Wind::new(),
             snow: Snow::default(),
+            weather: Weather::default(),
             next_id: 0,
             config,
         }

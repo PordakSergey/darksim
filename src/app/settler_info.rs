@@ -3,15 +3,15 @@
 
 use super::activity_name;
 use crate::{
-    config::Config,
     ui::{Anchor, Line, Panel, Tone},
-    world::{MASTER, Settler, Skill, Trait},
+    world::{MASTER, Scene, Settler, Skill, Trait},
 };
 
 /// Сколько делений в шкале.
 const SCALE: usize = 10;
 
-pub fn panel(settler: &Settler, config: &Config) -> Panel {
+pub fn panel(settler: &Settler, scene: &Scene) -> Panel {
+    let config = &scene.config;
     let needs = &settler.needs;
     let food = if needs.is_starving() {
         " голодает"
@@ -46,6 +46,14 @@ pub fn panel(settler: &Settler, config: &Config) -> Panel {
         normal(format!("Бодрость {}{rest}", scale(needs.rest))),
         normal(format!("Тепло    {}{warmth}", scale(needs.warmth))),
     ];
+    let hardship = if scene.is_sweltering(settler.tile()) {
+        Some("Жарко: медленнее работает и быстрее устаёт")
+    } else if scene.is_soaked(settler.tile()) {
+        Some("Мокнет под дождём: быстрее мёрзнет")
+    } else {
+        None
+    };
+    lines.extend(hardship.map(|text| normal(text.to_owned())));
     let character = settler.character();
     // По два умения в строке.
     for pair in Skill::ALL.chunks(2) {
@@ -117,10 +125,10 @@ mod tests {
 
     #[test]
     fn panel_warns_about_hunger() {
-        let config = Config::default();
+        let scene = Scene::generate(1, Default::default());
         let mut settler = Settler::new("Проба", (0, 0), 0.0);
         let text = |settler: &Settler| {
-            let lines = panel(settler, &config).lines;
+            let lines = panel(settler, &scene).lines;
             lines.into_iter().map(|line| line.text).collect::<String>()
         };
         assert!(!text(&settler).contains("есть"));

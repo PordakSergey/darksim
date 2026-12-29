@@ -8,6 +8,8 @@ use anyhow::Result;
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 
+use crate::world::Scene;
+
 use super::{
     context::Context,
     descriptors::{self, TEXTURE},
@@ -35,6 +37,26 @@ impl Push {
         Self {
             texel: [1.0 / source.width as f32, 1.0 / source.height as f32],
             only_glow: f32::from(only_glow),
+        }
+    }
+}
+
+/// Совпадает с `Push` в `composite.frag`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct CompositePush {
+    smoothing: f32,
+    /// Сила жары и время, по которому дрожит воздух.
+    heat: f32,
+    seconds: f32,
+}
+
+impl CompositePush {
+    pub fn new(smoothing: bool, scene: &Scene) -> Self {
+        Self {
+            smoothing: f32::from(smoothing),
+            heat: scene.weather.heat,
+            seconds: scene.wind.seconds(),
         }
     }
 }
@@ -86,7 +108,7 @@ impl PostProcess {
                 output_format,
                 Blend::Replace,
                 &[set_layout, set_layout],
-                Some((size_of::<f32>(), vk::ShaderStageFlags::FRAGMENT)),
+                Some((size_of::<CompositePush>(), vk::ShaderStageFlags::FRAGMENT)),
             )?,
             set_layout,
             sampler,
@@ -156,12 +178,12 @@ impl PostProcess {
         output: vk::ImageView,
         // Размер окна. Картинка мира бывает меньше, тогда она растягивается.
         window: vk::Extent2D,
-        smoothing: bool,
+        push: CompositePush,
     ) {
         self.composite.bind(device, cmd);
         self.composite
             .bind_sets(device, cmd, &[targets.hdr_set, targets.bloom_sets[0]]);
-        self.composite.push(device, cmd, &f32::from(smoothing));
+        self.composite.push(device, cmd, &push);
         draw_fullscreen(device, cmd, output, window, vk::AttachmentLoadOp::DONT_CARE);
     }
 

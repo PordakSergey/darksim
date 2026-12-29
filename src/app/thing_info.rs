@@ -3,7 +3,9 @@
 use crate::{
     save::Moment,
     ui::{Anchor, Line, Panel, Tone},
-    world::{Crop, Date, Item, MeshKind, Room, Scene, Season, Selection, Structure, TilePos},
+    world::{
+        Conditions, Crop, Date, Item, MeshKind, Room, Scene, Season, Selection, Structure, TilePos,
+    },
 };
 
 pub fn item_name(item: Item) -> &'static str {
@@ -120,6 +122,9 @@ fn field_lines(scene: &Scene, tile: TilePos, crop: Crop) -> Vec<String> {
         Crop::Untilled(done) => format!("Вскопано: {:.0}%", done * 100.0),
         Crop::Empty if temperature > farming.sow_above => "Не засеяна".to_owned(),
         Crop::Empty => "Не засеяна: слишком холодно".to_owned(),
+        Crop::Growing(grown) if temperature > scene.config.weather.heat.wither_above => {
+            format!("Репа сохнет от жары и не растёт: {:.0}%", grown * 100.0)
+        }
         Crop::Growing(grown) if temperature > farming.grow_above => {
             format!("Репа растёт: {:.0}%", grown * 100.0)
         }
@@ -133,6 +138,8 @@ fn hearth_lines(scene: &Scene, tile: TilePos) -> Vec<String> {
     let capacity = scene.config.warmth.hearth.capacity;
     let state = if scene.is_burning(tile) {
         "Горит"
+    } else if scene.is_soaked(tile) {
+        "Залит дождём: нужна крыша"
     } else if scene.is_cold_outside() {
         "Погас: нужны дрова"
     } else {
@@ -179,6 +186,16 @@ pub fn moment_text(moment: Moment) -> String {
     let minutes = (moment.hours * 60.0) as u32;
     let (hours, minutes) = (minutes / 60, minutes % 60);
     format!("{}, {hours:02}:{minutes:02}", date_text(moment.date))
+}
+
+pub fn weather_name(conditions: Conditions) -> &'static str {
+    match conditions {
+        Conditions::Clear => "ясно",
+        Conditions::Overcast => "пасмурно",
+        Conditions::Rain => "дождь",
+        Conditions::Snow => "снег",
+        Conditions::Heat => "жара",
+    }
 }
 
 /// «+5°» или «-12°».

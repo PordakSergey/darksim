@@ -18,7 +18,9 @@ pub fn volumes(scene: &Scene, camera: &Camera) -> [f32; Loop::ALL.len()] {
     let temperature = scene.outdoor_temperature();
     let night = Sky::at(scene.time).lamps;
     // Снег глушит всё живое.
-    let quiet = 1.0 - 0.8 * scene.snow.cover;
+    let quiet = (1.0 - 0.8 * scene.snow.cover) * (1.0 - scene.weather.rain);
+    // В жару стрекочет и днём.
+    let chirping = night.max(0.8 * scene.weather.heat);
 
     Loop::ALL.map(|sound| match sound {
         Loop::Wind => (0.25 + 0.75 * scene.wind.strength()) * (0.45 + 0.55 * height),
@@ -31,9 +33,10 @@ pub fn volumes(scene: &Scene, camera: &Camera) -> [f32; Loop::ALL.len()] {
             let places = magic.map(|object| object.transform.w_axis.truncate());
             loudest(places.map(|place| heard_at(ears, place)))
         }
-        Loop::Crickets if temperature > 8.0 => night * (1.0 - height) * quiet,
+        Loop::Crickets if temperature > 8.0 => chirping * (1.0 - height) * quiet,
         Loop::Birds if temperature > 4.0 => (1.0 - night) * (1.0 - height) * quiet,
         Loop::Crickets | Loop::Birds => 0.0,
+        Loop::Rain => scene.weather.rain * (1.0 - 0.5 * height),
     })
 }
 

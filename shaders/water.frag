@@ -6,6 +6,7 @@
 #include "globals.glsl"
 #include "lighting.glsl"
 #include "noise.glsl"
+#include "rain.glsl"
 
 // Мир, отражённый в воде (см. src/render/water.rs).
 layout(set = 1, binding = 0) uniform sampler2D reflection;
@@ -174,6 +175,9 @@ void main() {
         vec3 rush = stream(point, flow, time) * vec3(vec2(1.0 - smoothstep(0.05, 0.20, footprint)), 1.0);
         wave.xy += rush.xy * current * mix(0.10, 0.22, ford);
         streak = rush.z * current;
+    }
+    if (globals.climate.x > 0.0) {
+        wave.xy += rain_rings(point, time, footprint) * globals.climate.x * 0.30;
     }
     vec3 normal = normalize(vec3(-wave.x, 1.0, -wave.y));
     vec3 to_camera = normalize(globals.camera.xyz - in_position);

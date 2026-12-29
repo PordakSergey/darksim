@@ -36,6 +36,8 @@ pub struct Globals {
     /// Сколько лежит снега, а потом листва: сколько её, насколько пожелтела и
     /// насколько молодая. Всё от 0 до 1.
     weather: [f32; 4],
+    /// Насколько сильно идёт дождь, мокра земля и выгорела трава. От 0 до 1.
+    climate: [f32; 4],
     /// Кольцо вокруг выбранного: середина и радиус, 0 если его нет.
     selection: [f32; 4],
     /// Используется только первое число: шейдер ждёт данные кусками по 16 байт.
@@ -46,7 +48,7 @@ pub struct Globals {
 impl Globals {
     /// `shadow_size`: сторона карты теней в пикселях.
     pub fn new(scene: &Scene, camera: &Camera, aspect: f32, shadow_size: u32) -> Self {
-        let sky = Sky::at(scene.time);
+        let sky = Sky::at(scene.time).in_weather(scene.weather.clouds, scene.weather.heat);
         let wind = scene.wind;
         let leaves = scene.leaves();
         let direction = wind.direction();
@@ -74,6 +76,12 @@ impl Globals {
             wind: [direction.x, direction.y, wind.strength(), wind.phase()],
             camera: camera.position().extend(wind.seconds()).to_array(),
             weather: [scene.snow.cover, leaves.amount, leaves.autumn, leaves.young],
+            climate: [
+                scene.weather.rain,
+                scene.weather.wet,
+                scene.weather.dry,
+                0.0,
+            ],
             selection: scene
                 .selection_ring()
                 .map_or([0.0; 4], |ring| ring.center.extend(ring.radius).to_array()),

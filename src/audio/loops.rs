@@ -1,4 +1,4 @@
-//! Звуки по кругу: ветер, море, река, огонь, магия, сверчки и птицы.
+//! Звуки по кругу: ветер, море, река, огонь, магия, сверчки, птицы и дождь.
 
 use std::f32::consts::TAU;
 
@@ -13,13 +13,14 @@ pub enum Loop {
     Magic,
     Crickets,
     Birds,
+    Rain,
 }
 
 /// Сколько секунд уходит на незаметный переход конца в начало.
 const OVERLAP: f32 = 1.5;
 
 impl Loop {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Wind,
         Self::Sea,
         Self::River,
@@ -27,6 +28,7 @@ impl Loop {
         Self::Magic,
         Self::Crickets,
         Self::Birds,
+        Self::Rain,
     ];
 
     /// Насколько громко рядом с другими, от 0 до 1.
@@ -39,6 +41,7 @@ impl Loop {
             Self::Magic => 0.20,
             Self::Crickets => 0.07,
             Self::Birds => 0.13,
+            Self::Rain => 0.26,
         }
     }
 
@@ -52,6 +55,7 @@ impl Loop {
             Self::Magic => 12.0,
             Self::Crickets => 9.0,
             Self::Birds => 23.0,
+            Self::Rain => 14.0,
         }
     }
 
@@ -126,6 +130,25 @@ impl Loop {
                         let shape = (t / long * std::f32::consts::PI).sin();
                         loud * shape * (TAU * pitch * (t + 3.0 * t * t)).sin()
                     });
+                }
+            }
+            Self::Rain => {
+                // Ровный шелест, а в нём отдельные капли: короткие шлепки без
+                // высоты, иначе получилась бы капель в пещере.
+                track.hiss(rng, |t| {
+                    let gust = 0.6 * wave(t, 3.0, 0.1) + 0.4 * wave(t, 7.0, 0.6);
+                    let high = 5200.0 + 1200.0 * gust;
+                    (0.40 + 0.08 * gust, Band { low: 700.0, high })
+                });
+                for _ in 0..420 {
+                    let at = rng.range(0.0, length + OVERLAP - 0.2);
+                    let low = rng.range(500.0, 1800.0);
+                    let loud = rng.range(0.05, 0.22);
+                    let band = Band {
+                        low,
+                        high: low * 2.4,
+                    };
+                    track.burst(rng, at, band, loud, 0.002, 0.012);
                 }
             }
             Self::Fire => {

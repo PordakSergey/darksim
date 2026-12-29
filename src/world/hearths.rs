@@ -58,14 +58,17 @@ impl Scene {
     }
 
     pub fn is_burning(&self, tile: TilePos) -> bool {
-        self.is_cold_outside() && self.hearths.fuel(tile) > 0.0
+        self.is_cold_outside() && self.hearths.fuel(tile) > 0.0 && !self.is_soaked(tile)
     }
 
     pub(super) fn burn_hearths(&mut self, hours: f32) {
         if self.is_cold_outside() {
             let burnt = hours / self.config.warmth.hearth.burn_hours;
-            for fuel in self.hearths.fuel.values_mut() {
-                *fuel = (*fuel - burnt).max(0.0);
+            let burning = self.hearths.tiles().filter(|&tile| self.is_burning(tile));
+            for tile in burning.collect::<Vec<_>>() {
+                if let Some(fuel) = self.hearths.fuel.get_mut(&tile) {
+                    *fuel = (*fuel - burnt).max(0.0);
+                }
             }
         }
     }
@@ -75,7 +78,8 @@ impl Scene {
         let config = &self.config.warmth.hearth;
         let fuel = self.hearths.fuel(tile);
         let is_low = fuel < config.refill_below as f32;
-        if self.is_cold_outside() && is_low {
+        // Залитый дождём не разжечь.
+        if self.is_cold_outside() && is_low && !self.is_soaked(tile) {
             config.capacity.saturating_sub(fuel.ceil() as u32)
         } else {
             0
@@ -124,8 +128,13 @@ impl Scene {
         // Через дыры в крыше тепло уходит: без неё внутри как на улице.
         let area = room.tiles.len() as f32;
         let closed = (room.roofed as f32 / area).powi(2);
+        if outdoors > config.room.limit {
+            // В жару, наоборот, внутри прохладнее.
+            let cooler = config.room.shade * kept * closed;
+            return outdoors - cooler.min(outdoors - config.room.limit);
+        }
         let warmer = (config.room.shelter + heat / area) * kept * closed;
-        (outdoors + warmer).min(config.room.limit.max(outdoors))
+        (outdoors + warmer).min(config.room.limit)
     }
 }
 

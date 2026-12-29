@@ -16,13 +16,23 @@ const FROST: f32 = 20.0;
 
 impl Scene {
     pub(super) fn is_warm(&self, tile: TilePos) -> bool {
-        self.temperature_at(tile) >= self.config.warmth.comfortable
+        self.felt_temperature(tile) >= self.config.warmth.comfortable
+    }
+
+    /// Мокрому холоднее, чем показывает градусник.
+    fn felt_temperature(&self, tile: TilePos) -> f32 {
+        let chill = if self.is_soaked(tile) {
+            self.config.weather.rain.chill
+        } else {
+            0.0
+        };
+        self.temperature_at(tile) - chill
     }
 
     /// На сколько меняется тепло поселенца за игровой час.
     pub(super) fn warmth_change(&self, tile: TilePos) -> f32 {
         let config = &self.config.warmth;
-        let difference = self.temperature_at(tile) - config.comfortable;
+        let difference = self.felt_temperature(tile) - config.comfortable;
         if difference >= 0.0 {
             1.0 / config.warm_hours
         } else {

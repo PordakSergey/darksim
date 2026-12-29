@@ -149,10 +149,14 @@ impl Scene {
         let farming = &config.farming;
         let growing = self.fields.plots.iter();
         let growing = growing.filter(|(_, crop)| matches!(crop, Crop::Growing(_) | Crop::Ripe));
-        let temperatures: Vec<(TilePos, f32)> = growing
-            .map(|(&tile, _)| (tile, self.temperature_at(tile)))
+        let temperatures: Vec<(TilePos, f32, f32)> = growing
+            .map(|(&tile, _)| {
+                let temperature = self.temperature_at(tile);
+                let is_open = self.structures().roof(tile).is_none();
+                (tile, temperature, self.growth(temperature, is_open))
+            })
             .collect();
-        for (tile, temperature) in temperatures {
+        for (tile, temperature, growth) in temperatures {
             let Some(crop) = self.fields.plots.get_mut(&tile) else {
                 continue;
             };
@@ -161,7 +165,7 @@ impl Scene {
             } else if let Crop::Growing(grown) = *crop
                 && temperature > farming.grow_above
             {
-                let grown = grown + hours / farming.grow_hours;
+                let grown = grown + growth * hours / farming.grow_hours;
                 *crop = if grown < 1.0 {
                     Crop::Growing(grown)
                 } else {

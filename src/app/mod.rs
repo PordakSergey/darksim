@@ -37,7 +37,7 @@ use self::{
     menu::{Menu, Outcome},
     settings::Settings,
     speed::Speed,
-    thing_info::{date_text, degrees, material_name, moment_text},
+    thing_info::{date_text, degrees, material_name, moment_text, weather_name},
     title::Title,
     toolbar::{Category, Press, Toolbar, View, capitalized},
 };
@@ -264,7 +264,7 @@ impl App {
             return panels;
         }
         if let Some(settler) = self.scene.selected_settler() {
-            panels.push(settler_info::panel(settler, &self.scene.config));
+            panels.push(settler_info::panel(settler, &self.scene));
         }
         panels.extend(thing_info::panel(&self.scene));
         panels
@@ -571,12 +571,13 @@ impl App {
         self.show_notice(lines);
     }
 
-    /// Какой сегодня день и сколько градусов на улице.
+    /// Какой сегодня день, сколько градусов на улице и какая погода.
     fn date_text(&self) -> String {
         let date = date_text(self.scene.date());
         let temperature = degrees(self.scene.outdoor_temperature());
         let days = self.scene.config.seasons.season_days;
-        format!("{date} из {days}, {temperature}")
+        let weather = weather_name(self.scene.conditions());
+        format!("{date} из {days}, {temperature}, {weather}")
     }
 
     /// Сколько чего лежит на карте и сколько ещё нужно строителям.

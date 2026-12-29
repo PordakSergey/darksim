@@ -13,6 +13,7 @@ layout(set = 0, binding = 3) uniform sampler2D cover_map;
 #include "foliage.glsl"
 #include "snow.glsl"
 #include "ring.glsl"
+#include "rain.glsl"
 
 layout(location = 0) in vec3 in_normal;
 layout(location = 1) in vec3 in_color;
@@ -141,6 +142,18 @@ void main() {
     if (is_roof) {
         surface *= shingles(normal);
     }
+    // Жара сушит зелень: она желтеет. Камень и дерево не меняются.
+    if (globals.climate.z > 0.0 && !is_ghost) {
+        float green = smoothstep(0.0, 0.025, surface.g - max(surface.r, surface.b));
+        vec3 straw = dot(surface, vec3(0.3, 0.55, 0.15)) * vec3(1.40, 1.10, 0.58);
+        surface = mix(surface, straw, green * globals.climate.z * 0.65);
+    }
+    // Мокрое темнее сухого.
+    float wet = 0.0;
+    if (globals.climate.y > 0.0 && in_surface > 0.5 && !is_ghost && (is_roof || !is_sheltered(in_position.xz))) {
+        wet = globals.climate.y;
+        surface *= mix(1.0, 0.66, wet);
+    }
     // Земля, трава и всё, что стоит под открытым небом. Окна не засыпает.
     // И не жерло трубы: оно почти чёрное, и там тепло.
     bool is_flue = is_roof && max(in_color.r, in_color.b) < 0.02;
@@ -154,6 +167,21 @@ void main() {
         surface = mix(surface, snow, snow_cover(in_position, up, steep, is_roof) * strength);
     }
     vec3 color = mix(surface * light, in_color * (is_lamp ? LAMP_STRENGTH : GLOW_STRENGTH), glow);
+    // Лужи: в них видно небо, и по ним расходятся круги.
+    if (wet > 0.0 && in_surface < 1.5) {
+        float puddle = smoothstep(0.70, 0.76, patches(in_position.xz * 0.75 + 7.0));
+        puddle *= wet * smoothstep(0.93, 0.985, normal.y) * (1.0 - globals.weather.x);
+        if (puddle > 0.0) {
+            float footprint = max(length(dFdx(in_position.xz)), length(dFdy(in_position.xz)));
+            vec2 rings = rain_rings(in_position.xz, globals.camera.w, footprint) * globals.climate.x;
+            vec3 mirror = normalize(reflect(normalize(in_position - globals.camera.xyz),
+                normalize(vec3(rings.x * 0.35, 1.0, rings.y * 0.35))));
+            float shine = pow(max(dot(mirror, globals.to_sun.xyz), 0.0), 60.0);
+            vec3 sky = globals.fog_color.rgb * (1.5 + 1.2 * dot(rings, vec2(0.6, 0.8)))
+                + globals.sun_color.rgb * shine * sun * 0.8;
+            color = mix(color, color * 0.55 + sky * 0.40, puddle * 0.85);
+        }
+    }
     // Подмешиваем цвет выделения, но оставляем тени, чтобы была видна форма.
     // Яркость ограничена: рядом с магией цвет не выгорает, а ночью не гаснет.
     vec4 overlay = is_roof ? vec4(0.0) : in_overlay;

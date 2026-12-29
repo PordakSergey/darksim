@@ -101,6 +101,20 @@ impl Sky {
             lamps: lamps(hours),
         }
     }
+
+    /// То же небо в такую погоду. Тучи закрывают солнце, и тени бледнеют, а в
+    /// жару свет желтее.
+    pub fn in_weather(self, clouds: f32, heat: f32) -> Self {
+        let grey = |color: Vec3| Vec3::splat(color.element_sum() / 3.0);
+        let hot = Vec3::new(1.16, 1.02, 0.80);
+        Self {
+            light: self.light.lerp(grey(self.light) * 0.42, clouds) * Vec3::ONE.lerp(hot, heat),
+            ambient: self.ambient.lerp(grey(self.ambient) * 1.45, clouds * 0.8),
+            color: self.color.lerp(grey(self.color) * 1.1, clouds * 0.8)
+                * Vec3::ONE.lerp(hot, heat),
+            ..self
+        }
+    }
 }
 
 /// Огни гаснут на рассвете и зажигаются перед закатом.
@@ -160,6 +174,15 @@ mod tests {
         assert!(night.light.length() < day.light.length() * 0.6);
         assert!(night.ambient.length() < day.ambient.length() * 0.6);
         assert!(night.light.length() > 0.1, "ночью светит луна");
+    }
+
+    #[test]
+    fn clouds_hide_the_sun_but_not_the_sky() {
+        let day = at(12.5);
+        let cloudy = day.in_weather(1.0, 0.0);
+        assert!(cloudy.light.length() < 0.5 * day.light.length());
+        assert!(cloudy.ambient.length() > 0.9 * day.ambient.length());
+        assert_eq!(day.in_weather(0.0, 0.0).light, day.light);
     }
 
     #[test]

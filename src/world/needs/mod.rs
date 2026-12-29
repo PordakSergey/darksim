@@ -102,8 +102,15 @@ impl Scene {
         let factor = |traits: &[Trait]| character.factor(traits, &config.skills);
         let hunger = factor(&[Trait::Glutton, Trait::LightEater]);
         // Во сне отдыхают все одинаково, на жаре и у огня греются тоже.
+        let is_sweltering = self.is_sweltering(settler.tile());
+        let heat = &config.weather.heat;
+        let tiring = if is_sweltering {
+            share(heat.tiring)
+        } else {
+            1.0
+        };
         let rest = if rest < 0.0 {
-            rest * factor(&[Trait::Sleepyhead, Trait::Tireless])
+            rest * factor(&[Trait::Sleepyhead, Trait::Tireless]) * tiring
         } else {
             rest
         };
@@ -118,6 +125,9 @@ impl Scene {
         needs.rest = (needs.rest + rest * hours).clamp(0.0, 1.0);
         needs.warmth = (needs.warmth + warmth * hours).clamp(0.0, 1.0);
         settler.vigor = settler.needs.vigor(config);
+        if is_sweltering {
+            settler.vigor *= share(heat.speed);
+        }
     }
 
     /// Чего поселенцу сейчас хочется больше, чем работать.
