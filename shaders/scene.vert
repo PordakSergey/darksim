@@ -6,6 +6,8 @@
 
 #include "globals.glsl"
 #include "wind.glsl"
+#include "noise.glsl"
+#include "foliage.glsl"
 
 // Данные вершины (одинаковы для всех копий меша).
 layout(location = 0) in vec3 in_position;
@@ -31,6 +33,7 @@ layout(location = 4) out float out_distance;
 layout(location = 5) out vec3 out_position;
 layout(location = 6) out float out_surface;
 layout(location = 7) out vec3 out_leaf;
+layout(location = 8) out vec3 out_season;
 
 // Издалека травинка тоньше пикселя и только рябит. Поэтому с расстоянием трава
 // опускается в землю и к концу исчезает совсем.
@@ -41,6 +44,7 @@ void main() {
     vec4 position = in_model * vec4(in_position, 1.0);
     out_surface = in_surface;
     out_leaf = in_leaf;
+    out_season = leaf_season(globals.weather, in_model[3].xyz);
     if (in_surface > 1.5 && in_surface < 2.5) {
         vec3 root = in_model[3].xyz;
         float fade = smoothstep(GRASS_FADE_END, GRASS_FADE_START,

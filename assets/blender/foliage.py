@@ -43,9 +43,26 @@ class FoliageBuilder(Builder):
                 loop[self.uv].uv = (2 * self.cards + u, v / 2)
                 loop[self.soft] = normal(loop.vert.co).normalized()
 
-    def clump(self, center, radius, flatness, names, cards=11, crown=None, core=0.74):
+    def twigs(self, root, center, radius, flatness, material, count=4):
+        """Веточки внутри кома: летом их не видно, зимой остаются только они."""
+        turn = self.rng.uniform(0, math.tau)
+        for k in range(count):
+            angle = turn + math.tau * (k + self.rng.uniform(-0.25, 0.25)) / count
+            up = self.rng.uniform(-0.1, 0.9)
+            out = Vector((math.cos(angle), math.sin(angle), up * flatness)).normalized()
+            tip = center + out * radius * self.rng.uniform(0.80, 1.05)
+            bend = root.lerp(tip, 0.5) + self.jitter(radius * 0.14)
+            self.tube([root, bend, tip], [0.013, 0.009], 3, material)
+            side = bend + (out + self.jitter(0.8)).normalized() * radius * 0.55
+            self.tube([bend, side], [0.008], 3, material)
+
+    def clump(self, center, radius, flatness, names, cards=11, crown=None, core=0.74,
+              twigs=None, root=None):
         """Ком листвы: снизу тёмный, сверху светлый. `crown`: середина всей
-        кроны, от неё считается свет."""
+        кроны, от неё считается свет. `twigs`: из чего веточки внутри, `root`:
+        откуда они растут."""
+        if twigs:
+            self.twigs(root or center, center, radius, flatness, twigs)
         dark, middle, top = names
         crown = crown or center
         squash = Matrix.Diagonal((1, 1, flatness, 1))
@@ -68,7 +85,12 @@ class FoliageBuilder(Builder):
             # Сердцевину видно в просветах, поэтому она темнее.
             face.material_index = self.material(middle if face.normal.z > 0.6 else dark)
             for loop in face.loops:
-                loop[self.soft] = (loop.vert.co - center).normalized()
+                away = (loop.vert.co - center).normalized()
+                loop[self.soft] = away
+                # Не карточка (номера нет), а место на шаре: по нему шейдер
+                # проедает дыры, когда листья опадают.
+                loop[self.uv].uv = (math.atan2(away.y, away.x) / math.tau + 0.5,
+                                    away.z * 0.5 + 0.5)
         # Карточки равномерно по шару: спираль из золотых углов.
         for k in range(cards):
             z = 1 - (2 * k + 1) / cards * 0.86

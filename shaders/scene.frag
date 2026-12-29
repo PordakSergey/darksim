@@ -22,6 +22,7 @@ layout(location = 4) in float in_distance;
 layout(location = 5) in vec3 in_position;
 layout(location = 6) in float in_surface;
 layout(location = 7) in vec3 in_leaf;
+layout(location = 8) in vec3 in_season;
 
 // rgb: цвет (может быть ярче 1), a: насколько пиксель светится. По a строится ореол.
 layout(location = 0) out vec4 out_color;
@@ -100,8 +101,11 @@ void main() {
 
     bool is_leaf = in_leaf.z > 0.5;
     float leaf_shade = 1.0;
+    float leaf_chance = 0.0;
     if (is_leaf) {
-        leaf_shade = foliage(in_leaf, leaf_pixel);
+        vec2 found = foliage(in_leaf, leaf_pixel, in_season.x);
+        leaf_shade = found.x;
+        leaf_chance = found.y;
         if (leaf_shade <= 0.0) {
             discard;
         }
@@ -129,6 +133,9 @@ void main() {
     vec3 surface = is_lamp ? in_color * 0.06 : in_color;
     if (in_surface > 0.5 && in_surface < 1.5) {
         surface *= ground_grain();
+    }
+    if (in_leaf.z > 1.5) {
+        surface = leaf_color(surface, leaf_chance, in_season);
     }
     surface *= leaf_shade;
     if (is_roof) {

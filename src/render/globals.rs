@@ -33,7 +33,8 @@ pub struct Globals {
     wind: [f32; 4],
     /// Место камеры и время, по которому бегут волны.
     camera: [f32; 4],
-    /// Первое число: сколько лежит снега, от 0 до 1.
+    /// Сколько лежит снега, а потом листва: сколько её, насколько пожелтела и
+    /// насколько молодая. Всё от 0 до 1.
     weather: [f32; 4],
     /// Кольцо вокруг выбранного: середина и радиус, 0 если его нет.
     selection: [f32; 4],
@@ -46,6 +47,7 @@ impl Globals {
     pub fn new(scene: &Scene, camera: &Camera, aspect: f32) -> Self {
         let sky = Sky::at(scene.time);
         let wind = scene.wind;
+        let leaves = scene.leaves();
         let direction = wind.direction();
         let (sun_view_proj, texel) = sun_matrix(sky.to_light, camera.target(), camera.distance());
 
@@ -65,7 +67,7 @@ impl Globals {
             ambient: sky.ambient.extend(sky.lamps).to_array(),
             wind: [direction.x, direction.y, wind.strength(), wind.phase()],
             camera: camera.position().extend(wind.seconds()).to_array(),
-            weather: [scene.snow.cover, 0.0, 0.0, 0.0],
+            weather: [scene.snow.cover, leaves.amount, leaves.autumn, leaves.young],
             selection: scene
                 .selection_ring()
                 .map_or([0.0; 4], |ring| ring.center.extend(ring.radius).to_array()),
@@ -103,6 +105,7 @@ impl Globals {
         ShadowPush {
             sun_view_proj: self.sun_view_proj,
             wind: self.wind,
+            weather: self.weather,
         }
     }
 }

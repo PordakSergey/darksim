@@ -14,6 +14,7 @@ pub struct SeasonsConfig {
     pub start_day: u32,
     pub temperature: TemperatureConfig,
     pub snow: SnowConfig,
+    pub leaves: LeavesConfig,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -31,6 +32,15 @@ pub struct TemperatureConfig {
 pub struct SnowConfig {
     pub cover_hours: f32,
     pub melt_hours: f32,
+}
+
+/// Сроки в процентах времени года: начало и конец.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeavesConfig {
+    pub bud: [u32; 2],
+    pub turn: [u32; 2],
+    pub fall: [u32; 2],
 }
 
 impl TemperatureConfig {
@@ -68,6 +78,17 @@ impl Section for SeasonsConfig {
             ("swing", temperature.swing),
         ] {
             ensure!(value.abs() <= 100.0, "temperature.{name}: от -100 до 100");
+        }
+        let leaves = &self.leaves;
+        for (name, [from, to]) in [
+            ("bud", leaves.bud),
+            ("turn", leaves.turn),
+            ("fall", leaves.fall),
+        ] {
+            ensure!(
+                from < to && to <= 100,
+                "leaves.{name}: два числа от 0 до 100, второе больше"
+            );
         }
         check_positive("snow.cover_hours", self.snow.cover_hours)?;
         check_positive("snow.melt_hours", self.snow.melt_hours)

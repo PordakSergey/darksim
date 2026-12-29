@@ -46,7 +46,8 @@ def berry_bush():
     b = BushBuilder("berry_bush", 5)
 
     for center, radius in CLUMPS:
-        b.clump(center, radius, 1.0, ("leaves_dark", "leaves", "leaves_top"), core=0.80)
+        b.clump(center, radius, 1.0, ("leaves_dark", "leaves", "leaves_top"), core=0.80,
+                twigs="bark", root=Vector((center.x * 0.4, center.y * 0.4, 0.03)))
     # Голые прутья торчат из листвы: куст старый.
     for angle in (0.4, 2.3, 4.0, 5.3):
         out = Vector((math.cos(angle), math.sin(angle), 0))

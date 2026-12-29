@@ -35,6 +35,8 @@ const LEAFY_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shadow_fol
 pub struct ShadowPush {
     pub sun_view_proj: [[f32; 4]; 4],
     pub wind: [f32; 4],
+    /// Опавшие листья тени не отбрасывают.
+    pub weather: [f32; 4],
 }
 
 pub struct ShadowMap {

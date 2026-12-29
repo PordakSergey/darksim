@@ -174,11 +174,16 @@ def oak():
         side = Vector((-out.y, out.x, 0))
         for shift in (-0.17, 0.17):
             b.clump(end + side * shift + Vector((0, 0, b.rng.uniform(0.0, 0.14))),
-                    b.rng.uniform(0.19, 0.24), 0.75, leaves, crown=crown)
+                    b.rng.uniform(0.19, 0.24), 0.75, leaves, crown=crown,
+                    twigs="bark_oak", root=end)
     for spot, radius in (((0.02, 0.02, 1.62), 0.25), ((-0.26, 0.10, 1.48), 0.23),
                          ((0.24, -0.14, 1.46), 0.24), ((0.18, 0.26, 1.44), 0.22),
                          ((-0.12, -0.24, 1.44), 0.23), ((0.0, 0.0, 1.38), 0.26)):
-        b.clump(Vector(spot), radius, 0.75, leaves, crown=crown)
+        # Ветка к верхушке кроны: зимой листва её не прячет.
+        spot, start = Vector(spot), trunk[-1] + Vector((0, 0, 0.08))
+        b.tube([start, start.lerp(spot, 0.55) + b.jitter(0.05), spot], [0.040, 0.026], 4,
+               "bark_oak")
+        b.clump(spot, radius, 0.75, leaves, crown=crown, twigs="bark_oak")
     # Одна ветка давно засохла.
     b.tube([trunk[2], trunk[2] + Vector((0.28, -0.20, 0.10)), trunk[2] + Vector((0.46, -0.30, 0.02)),
             trunk[2] + Vector((0.60, -0.34, 0.12))], [0.045, 0.030, 0.018], 4, "bark_dead")
@@ -208,10 +213,13 @@ def birch():
         b.tube([trunk[index], trunk[index] + out * reach * 0.6, end], [0.020, 0.013], 3,
                "bark_birch_dark")
         # Листва свисает с ветки двумя прядями.
-        b.clump(end + Vector((0, 0, -0.10)), b.rng.uniform(0.12, 0.15), 1.5, leaves)
+        b.clump(end + Vector((0, 0, -0.10)), b.rng.uniform(0.12, 0.15), 1.5, leaves,
+                twigs="bark_birch_dark", root=end)
         b.clump(trunk[index] + out * reach * 0.5 + Vector((0, 0, 0.05)) + b.jitter(0.04),
-                b.rng.uniform(0.11, 0.14), 1.2, leaves)
-    b.clump(trunk[-1] + Vector((0, 0, -0.04)), 0.13, 1.6, leaves)
+                b.rng.uniform(0.11, 0.14), 1.2, leaves, twigs="bark_birch_dark",
+                root=trunk[index] + out * reach * 0.5)
+    b.clump(trunk[-1] + Vector((0, 0, -0.04)), 0.13, 1.6, leaves, twigs="bark_birch_dark",
+            root=trunk[-1])
     return b.finish()
 
 

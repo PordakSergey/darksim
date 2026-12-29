@@ -66,6 +66,8 @@ const LAMP_PREFIX: &str = "lamp_";
 /// Что шейдер вырезает из карточки. Совпадает с `shaders/foliage.glsl`.
 const NEEDLES: f32 = 1.0;
 const LEAVES: f32 = 2.0;
+/// Сердцевина лиственной кроны: пропадает вместе с листьями.
+const CORE: f32 = 3.0;
 
 /// Хвоя или листья, решает имя материала.
 fn leaf_shape(material: &str) -> Option<f32> {
@@ -144,13 +146,15 @@ pub fn load(bytes: &[u8]) -> Result<MeshData> {
                 if u > 1.5 {
                     // glTF считает v сверху вниз, а Blender снизу вверх.
                     vertex.leaf = [u, 1.0 - v, shape];
+                } else if shape == LEAVES {
+                    vertex.leaf = [u, 1.0 - v, CORE];
                 }
             }
             // Карточка тонкая, и видно её с обеих сторон, а изнанку треугольников
             // видеокарта не рисует. Добавляем такие же, но повёрнутые.
             let indices: Vec<u32> = indices.collect();
             for &[a, b, c] in indices.as_chunks::<3>().0 {
-                if mesh.vertices[a as usize].leaf[2] > 0.0 {
+                if mesh.vertices[a as usize].leaf[2] == shape {
                     mesh.indices.extend([a, c, b]);
                 }
             }

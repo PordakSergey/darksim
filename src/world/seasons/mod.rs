@@ -1,5 +1,6 @@
 //! Времена года: какой сейчас день, сколько градусов и лежит ли снег.
 
+mod leaves;
 mod snowfall;
 
 use std::f32::consts::{PI, TAU};
