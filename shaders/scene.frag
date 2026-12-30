@@ -11,6 +11,7 @@ layout(set = 0, binding = 3) uniform sampler2D cover_map;
 
 #include "noise.glsl"
 #include "air.glsl"
+#include "rock.glsl"
 #include "foliage.glsl"
 #include "snow.glsl"
 #include "ring.glsl"
@@ -81,6 +82,7 @@ float shingles(vec3 normal) {
 void main() {
     // Считаем до первого discard: после него соседних пикселей может не быть.
     float leaf_pixel = max(length(dFdx(in_leaf.xy)), length(dFdy(in_leaf.xy)));
+    float pixel = max(length(dFdx(in_position)), length(dFdy(in_position)));
     // Под водой ничего не рисуем. Это важно для отражения: оттуда, где стоит
     // зеркальная камера, видны подводные части берега.
     if (in_position.y < -0.06) {
@@ -113,7 +115,18 @@ void main() {
         }
     }
 
-    vec3 normal = normalize(in_normal);
+    // `shape` это форма самой поверхности, а `normal` ещё и с её неровностями.
+    vec3 shape = normalize(in_normal);
+    vec3 normal = shape;
+    vec3 base = in_color;
+    float ore = in_leaf.z < -0.5 && in_leaf.z > -1.5 ? 1.0 : 0.0;
+    // Скала (ROCK_FACE в terrain.rs): цвет и неровности считает шейдер.
+    if (in_leaf.z < -1.5) {
+        Rock stone = rock(in_position, shape, in_color, in_leaf.xy, pixel);
+        base = stone.color;
+        normal = stone.normal;
+        ore = stone.ore;
+    }
     // Чем прямее свет падает на поверхность, тем она ярче (закон Ламберта).
     float sun = max(dot(normal, globals.to_sun.xyz), 0.0);
     if (is_leaf) {
@@ -121,7 +134,7 @@ void main() {
         sun = max(dot(normal, globals.to_sun.xyz) * 0.75 + 0.25, 0.0);
     }
     if (sun > 0.0) {
-        sun *= sun_visibility(in_position, normal) * cloud_light(in_position.xz);
+        sun *= sun_visibility(in_position, shape) * cloud_light(in_position.xz);
     }
     vec3 local = local_light(in_position, normal, is_roof ? 0.0 : LIGHT_WRAP);
     vec3 light = globals.ambient.rgb + globals.sun_color.rgb * sun + local;
@@ -133,7 +146,7 @@ void main() {
     if (is_ghost) {
         glow = 0.0; // факел на чертеже ещё не горит
     }
-    vec3 surface = is_lamp ? in_color * 0.06 : in_color;
+    vec3 surface = is_lamp ? in_color * 0.06 : base;
     if (in_surface > 0.5 && in_surface < 1.5) {
         surface *= ground_grain();
     }
@@ -163,10 +176,8 @@ void main() {
         // На земле держится на пологом, на хвое и на круче. Траву видно сквозь снег.
         float steep = in_surface < 1.5 ? 0.52 : 0.25;
         float strength = in_surface > 1.5 && in_surface < 2.5 ? 0.80 : 0.96;
-        // Руда (SHOWS_THROUGH_SNOW в terrain.rs) проступает сквозь снег.
-        if (in_leaf.z < -0.5) {
-            strength = 0.40;
-        }
+        // Руда проступает сквозь снег: иначе зимой её было бы не найти.
+        strength = mix(strength, 0.40, ore);
         vec3 up = in_surface > 1.5 && in_surface < 2.5 ? vec3(0.0, 1.0, 0.0) : normal;
         // Под снегом листья и хвоя ещё угадываются.
         vec3 snow = SNOW_COLOR * mix(1.0, leaf_shade, 0.55);

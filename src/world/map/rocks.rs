@@ -3,8 +3,6 @@
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::{Vec2, Vec3};
 
-use super::PLAIN_HEIGHT;
-
 /// На каком расстоянии от подножия стена достигает полной высоты, метры.
 const WALL_WIDTH: f32 = 0.45;
 /// Насколько подножие отступает внутрь клетки, самое большее. Не отступает
@@ -16,7 +14,6 @@ const LAYER: f32 = 0.72;
 const STONE: Vec3 = Vec3::new(0.088, 0.088, 0.098);
 const STONE_LIGHT: Vec3 = Vec3::new(0.128, 0.125, 0.128);
 const STONE_DARK: Vec3 = Vec3::new(0.050, 0.051, 0.060);
-const LICHEN: Vec3 = Vec3::new(0.064, 0.078, 0.042);
 
 pub struct RockShape {
     noise: FastNoiseLite,
@@ -76,27 +73,14 @@ impl RockShape {
         ) * amount
     }
 
-    /// Цвет одной грани камня. `ground`: цвет земли в этом месте, если грань
-    /// часть склона, а не отдельный камень.
-    pub fn color(&self, center: Vec3, normal: Vec3, ground: Option<Vec3>) -> Vec3 {
+    /// Цвет одной грани отдельного камня. Саму скалу красит `shaders/rock.glsl`,
+    /// цвета там те же.
+    pub fn stone_color(&self, center: Vec3, normal: Vec3) -> Vec3 {
         let place = Vec2::new(center.x, center.z);
-        // Слои породы немного разного тона, поэтому на обрывах видны полосы.
-        let layer = (center.y + 0.12 * self.noise(place, 0.5)) / (LAYER * 0.33);
-        let band = self.noise(Vec2::new(layer.floor() * 7.3, 0.5), 1.0);
-        let mut color = STONE.lerp(STONE_LIGHT, (0.35 + 0.65 * band).clamp(0.0, 1.0));
+        let tone = 0.35 + 0.65 * self.noise(place, 1.0);
+        let color = STONE.lerp(STONE_LIGHT, tone.clamp(0.0, 1.0));
         // Отвесное темнее: туда затекает вода, и там не лежит пыль.
-        color = color.lerp(STONE_DARK, smooth((0.75 - normal.y) / 0.6) * 0.75);
-        // На плоском растёт лишайник, но не везде.
-        let flat = smooth((normal.y - 0.86) / 0.12);
-        let patch = smooth((self.noise(place, 0.28) + 0.35 * self.noise(place, 1.4) + 0.10) / 0.35);
-        color = color.lerp(LICHEN, flat * patch * 0.9);
-        // Каждый скол чуть своего оттенка.
-        color *= 1.0 + 0.09 * self.noise(place + center.y * 3.0, 5.0);
-        // Там, где скала ещё не поднялась, это обычная земля.
-        match ground {
-            Some(ground) => ground.lerp(color, smooth((center.y - PLAIN_HEIGHT - 0.03) / 0.10)),
-            None => color,
-        }
+        color.lerp(STONE_DARK, smooth((0.75 - normal.y) / 0.6) * 0.75)
     }
 }
 

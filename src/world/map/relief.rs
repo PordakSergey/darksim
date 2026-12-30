@@ -248,9 +248,9 @@ impl Relief {
         self.points - 1
     }
 
-    /// Цвет грани скалы с серединой в `center`.
-    pub fn rock_color(&self, center: Vec3, normal: Vec3, ground: Option<Vec3>) -> Vec3 {
-        self.rocks.color(center, normal, ground)
+    /// Цвет грани отдельного камня с серединой в `center`.
+    pub fn stone_color(&self, center: Vec3, normal: Vec3) -> Vec3 {
+        self.rocks.stone_color(center, normal)
     }
 
     /// Куда смотрит поверхность: по разнице высот соседних точек.

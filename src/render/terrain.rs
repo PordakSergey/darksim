@@ -1,7 +1,8 @@
 //! Карта в памяти видеокарты: одна большая поверхность из `Relief`.
 //!
-//! Земля и пляжи гладкие, а скалы гранёные: у каждого треугольника своя
-//! нормаль и свой цвет, поэтому видны сколы.
+//! Поверхность гладкая: нормали у соседних треугольников общие. Трещины, слои
+//! и руду на скалах рисует `shaders/rock.glsl`, а гранёные здесь только
+//! отдельные камни.
 //!
 //! Лежит в памяти видеокарты постоянно и поделена на куски: когда поселенец
 //! выкопал клетку скалы, заменяются только куски рядом с ней.
@@ -28,13 +29,14 @@ use crate::world::{
 const HIDDEN_DEPTH: f32 = -0.12;
 /// Сколько камней пытаемся положить у подножия на каждую клетку скалы.
 const STONES_PER_TILE: u32 = 7;
-/// Какая часть граней скалы с рудой покрашена в её цвет.
-const ORE_SHARE: f32 = 0.38;
-/// Ниже этого руды не видно: там подножие скалы, похожее на землю.
+/// Ниже этого кусков руды нет: там подножие скалы, похожее на землю.
 const ORE_FROM: f32 = 0.45;
-/// Пометка в `Vertex::leaf`, её читает `shaders/scene.frag`.
-const SHOWS_THROUGH_SNOW: f32 = -1.0;
-const NUGGETS_PER_TILE: u32 = 6;
+/// Пометки в конце `Vertex::leaf`, их читает `shaders/scene.frag`.
+/// Кусок руды: проступает сквозь снег.
+const ORE_NUGGET: f32 = -1.0;
+/// Поверхность скалы: перед пометкой лежит, сколько здесь руды и какая.
+const ROCK_FACE: f32 = -2.0;
+const NUGGETS_PER_TILE: u32 = 3;
 
 /// Сторона куска в клетках.
 const CHUNK: usize = 16;
@@ -141,7 +143,7 @@ fn build_mesh(map: &Map, relief: &Relief, xs: Range<usize>, zs: Range<usize>) ->
     let inside = |&(x, z, _): &(usize, usize, _)| xs.contains(&x) && zs.contains(&z);
     for (x, z, tile) in map.tiles().filter(inside) {
         if tile.kind == TileKind::Rock {
-            add_rock(&mut mesh, relief, x, z, map.ore((x as i32, z as i32)));
+            add_rock(&mut mesh, map, relief, x, z);
             continue;
         }
         add_river_stones(&mut mesh, relief, tile.kind, x, z);
@@ -203,35 +205,37 @@ fn add_ground(
         .extend([0, 1, 2, 0, 2, 3].map(|index| first + index));
 }
 
-/// Клетка скалы: гранёная поверхность и камни у подножия.
-fn add_rock(mesh: &mut MeshData, relief: &Relief, x: usize, z: usize, ore: Option<Ore>) {
+/// Клетка скалы: гладкая поверхность и камни у подножия.
+fn add_rock(mesh: &mut MeshData, map: &Map, relief: &Relief, x: usize, z: usize) {
+    let ore = map.ore((x as i32, z as i32));
+    let first = mesh.vertices.len() as u32;
+    for dz in 0..=DETAIL {
+        for dx in 0..=DETAIL {
+            let (px, pz) = (x * DETAIL + dx, z * DETAIL + dz);
+            let share = ore.map_or(0.0, |ore| ore_share(map, ore, (x, z), (dx, dz)));
+            // Вид руды один на всю клетку, поэтому между вершинами не меняется.
+            let kind = ore.map_or(0.0, |ore| ore as u8 as f32);
+            mesh.vertices.push(Vertex {
+                position: relief.position(px, pz).to_array(),
+                normal: relief.normal(px, pz).to_array(),
+                color: relief.color(px, pz).extend(0.0).to_array(),
+                leaf: [share, kind, ROCK_FACE],
+            });
+        }
+    }
+    let row = DETAIL as u32 + 1;
     for dz in 0..DETAIL {
         for dx in 0..DETAIL {
-            let corners = corners((x * DETAIL + dx, z * DETAIL + dz), 1);
-            let [a, b, c, d] = corners.map(|(x, z)| relief.position(x, z));
-            let ground = corners.map(|(x, z)| relief.color(x, z));
-            let ground = ground.iter().sum::<Vec3>() / 4.0;
-            // Жила проступает отдельными гранями.
-            let paint = |points: [Vec3; 3], salt: u32| {
-                let chance = |salt| random(31, x * DETAIL + dx, z * DETAIL + dz, salt);
-                let height = points.iter().map(|point| point.y).sum::<f32>() / 3.0;
-                match ore {
-                    Some(ore) if height > ORE_FROM && chance(salt) < ORE_SHARE => {
-                        Paint::Ore(ore.color() * (0.65 + 0.5 * chance(salt + 2)))
-                    }
-                    _ => Paint::Slope(ground),
-                }
-            };
-            let mut add = |points, salt| add_facet(mesh, relief, points, paint(points, salt));
-            // Режем квадрат по той диагонали, что короче: грани выходят
-            // крупнее и естественнее.
-            if a.distance_squared(c) < b.distance_squared(d) {
-                add([a, b, c], 0);
-                add([a, c, d], 1);
+            let corners = corners((dx, dz), 1);
+            let [a, b, c, d] = corners.map(|(dx, dz)| first + dz as u32 * row + dx as u32);
+            let place = |index: u32| Vec3::from(mesh.vertices[index as usize].position);
+            // Режем квадрат по той диагонали, что короче: так склон ровнее.
+            let is_ac = place(a).distance_squared(place(c)) < place(b).distance_squared(place(d));
+            mesh.indices.extend(if is_ac {
+                [a, b, c, a, c, d]
             } else {
-                add([a, b, d], 0);
-                add([b, c, d], 1);
-            }
+                [a, b, d, b, c, d]
+            });
         }
     }
 
@@ -254,6 +258,26 @@ fn add_rock(mesh: &mut MeshData, relief: &Relief, x: usize, z: usize, ore: Optio
     if let Some(ore) = ore {
         add_nuggets(mesh, relief, ore, x, z);
     }
+}
+
+/// Сколько руды в точке клетки: 1 внутри залежи, 0 на границе с пустой породой.
+/// Поэтому жила сходит на нет, а не обрывается по краю клетки.
+fn ore_share(map: &Map, ore: Ore, (x, z): (usize, usize), (dx, dz): (usize, usize)) -> f32 {
+    let mut share: f32 = 1.0;
+    for (side_x, side_z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        if map.ore((x as i32 + side_x, z as i32 + side_z)) == Some(ore) {
+            continue;
+        }
+        // Расстояние от точки до этой соседней клетки, в долях клетки.
+        let away = |side: i32, d: usize| match side {
+            -1 => d as f32 / DETAIL as f32,
+            1 => 1.0 - d as f32 / DETAIL as f32,
+            _ => 0.0,
+        };
+        let distance = away(side_x, dx).hypot(away(side_z, dz));
+        share = share.min(distance / 0.45);
+    }
+    share
 }
 
 /// Куски руды торчат из скалы: так её видно и сбоку, и из-под снега.
@@ -297,8 +321,6 @@ fn add_river_stones(mesh: &mut MeshData, relief: &Relief, kind: TileKind, x: usi
 /// Чем покрашена грань.
 #[derive(Clone, Copy)]
 enum Paint {
-    /// Склон скалы, у подножия он переходит в землю такого цвета.
-    Slope(Vec3),
     /// Отдельный камень.
     Stone,
     Ore(Vec3),
@@ -310,13 +332,11 @@ fn add_facet(mesh: &mut MeshData, relief: &Relief, points: [Vec3; 3], paint: Pai
     let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
     let center = (a + b + c) / 3.0;
     let color = match paint {
-        Paint::Slope(ground) => relief.rock_color(center, normal, Some(ground)),
-        Paint::Stone => relief.rock_color(center, normal, None),
+        Paint::Stone => relief.stone_color(center, normal),
         Paint::Ore(color) => color,
     };
-    // Сквозь снег руда проступает: иначе зимой её было бы не найти.
     let is_ore = matches!(paint, Paint::Ore(_));
-    let leaf = [0.0, 0.0, if is_ore { SHOWS_THROUGH_SNOW } else { 0.0 }];
+    let leaf = [0.0, 0.0, if is_ore { ORE_NUGGET } else { 0.0 }];
     let first = mesh.vertices.len() as u32;
     for point in points {
         mesh.vertices.push(Vertex {
@@ -398,7 +418,14 @@ mod tests {
             let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
             let [pa, pb, pc] = [a, b, c].map(|vertex| Vec3::from(vertex.position));
             let winding = (pb - pa).cross(pc - pa);
-            assert!(winding.dot(Vec3::from(a.normal)) >= 0.0);
+            // У гладкой поверхности нормаль общая с соседями и на изломе может
+            // отклониться далеко, поэтому проверяем только, что грань сверху.
+            let is_smooth = a.normal != b.normal || b.normal != c.normal;
+            if is_smooth {
+                assert!(winding.y >= -1e-6);
+            } else {
+                assert!(winding.dot(Vec3::from(a.normal)) >= 0.0);
+            }
             assert!(pa.abs().max_element() <= MAP_SIZE as f32);
             down += usize::from(winding.y < -1e-6);
             total += 1;
@@ -406,6 +433,20 @@ mod tests {
         // Нижние грани бывают только у наклонившихся камней.
         assert!(down * 50 < total, "{down} из {total}");
         assert!(total < 16 * MAP_SIZE * MAP_SIZE, "{total}");
+    }
+
+    /// Цвета руды записаны дважды: здесь для кусков и в шейдере для жил.
+    #[test]
+    fn ore_colors_match_the_shader() {
+        let shader = include_str!("../../shaders/rock.glsl");
+        let table = shader.split("ORE_COLORS[5] = vec3[](").nth(1).unwrap();
+        let mut colors = table.split("vec3(").skip(1);
+        for (number, ore) in Ore::ALL.into_iter().enumerate() {
+            assert_eq!(ore as usize, number);
+            let color = colors.next().unwrap().split(')').next().unwrap();
+            let color: Vec<f32> = color.split(", ").map(|v| v.parse().unwrap()).collect();
+            assert_eq!(color, ore.color().to_array(), "{ore:?}");
+        }
     }
 
     #[test]
