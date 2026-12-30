@@ -69,9 +69,12 @@ impl Scene {
                     (lift, 0.36, 1.15, power)
                 }
                 (Structure::Torch, _) => (0.74, 0.125, 0.52, 1.0),
+                // Ниже обычного: над ним крыша.
+                (Structure::WallTorch, _) => (0.75, 0.115, 0.44, 1.0),
                 _ => return None,
             };
-            let ground = tile_center(x, z).with_y(self.tile_height(tile));
+            let ground = tile_center(x, z).with_y(self.tile_height(tile))
+                + self.structures().flame_shift(tile, design);
             Some(Fire {
                 tile,
                 is_hearth: design.structure == Structure::Hearth,

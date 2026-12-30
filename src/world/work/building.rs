@@ -169,15 +169,18 @@ impl Scene {
             .sum()
     }
 
-    /// Крыше нужна готовая опора, остальному ничего не нужно.
+    /// Крыше и факелу на стене нужна готовая опора, остальному ничего не нужно.
     fn is_held(&self, site: Site) -> bool {
-        !site.is_roof || self.structures().is_roof_supported(site.tile, |_| false)
+        let structures = self.structures();
+        (!site.is_roof || structures.is_roof_supported(site.tile, |_| false))
+            && (!site.is_mounted || structures.has_wall_beside(site.tile))
     }
 }
 
-/// Мешает ли стройке кто-то, кто стоит прямо в клетке. Полу и крыше не мешает.
+/// Мешает ли стройке кто-то, кто стоит прямо в клетке. Полу, крыше и
+/// факелу на стене не мешает.
 fn is_occupied(site: Site, others: &Others) -> bool {
-    !site.is_floor && !site.is_roof && others.stand_at(site.tile)
+    !site.is_floor && !site.is_roof && !site.is_mounted && others.stand_at(site.tile)
 }
 
 #[cfg(test)]
@@ -233,6 +236,26 @@ mod tests {
         );
         assert!(scene.take_structure_changes());
         assert!(!scene.take_structure_changes(), "сообщаем один раз");
+    }
+
+    /// Факел вешают после стены, и поселенец остаётся на свободе.
+    #[test]
+    fn wall_torch_waits_for_its_wall() {
+        let mut scene = meadow(8);
+        scene.execute(Plan::single(Structure::Wall, (64, 60)));
+        assert_eq!(
+            scene.execute(Plan::single(Structure::WallTorch, (64, 61))),
+            1
+        );
+        let mut seconds = 0;
+        while scene.blueprints().iter().count() > 0 {
+            run(&mut scene, 1);
+            seconds += 1;
+            let is_hung = scene.structures().wall_torch((64, 61)).is_some();
+            assert!(!is_hung || scene.structures().standing((64, 60)).is_some());
+            assert!(seconds < 60, "застрял: {:?}", scene.settlers[0].job());
+        }
+        assert_eq!(scene.fires().count(), 1);
     }
 
     #[test]

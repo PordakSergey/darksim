@@ -111,7 +111,10 @@ impl Group {
                 Tool::Build(Structure::Bridge),
             ],
             Self::Furniture => &[Tool::Build(Structure::Bed)],
-            Self::Lighting => &[Tool::Build(Structure::Torch)],
+            Self::Lighting => &[
+                Tool::Build(Structure::Torch),
+                Tool::Build(Structure::WallTorch),
+            ],
             Self::Heating => &[Tool::Build(Structure::Hearth)],
         }
     }

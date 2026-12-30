@@ -43,6 +43,8 @@ pub const STONE_WALL_ARM: &[u8] = include_bytes!("../../assets/models/stone_wall
 pub const STONE_FLOOR: &[u8] = include_bytes!("../../assets/models/stone_floor.glb");
 pub const STONE_DOOR: &[u8] = include_bytes!("../../assets/models/stone_door.glb");
 pub const STONE_WINDOW: &[u8] = include_bytes!("../../assets/models/stone_window.glb");
+pub const WALL_TORCH: &[u8] = include_bytes!("../../assets/models/wall_torch.glb");
+pub const STONE_WALL_TORCH: &[u8] = include_bytes!("../../assets/models/stone_wall_torch.glb");
 pub const STONE_TORCH: &[u8] = include_bytes!("../../assets/models/stone_torch.glb");
 pub const STONE_BED: &[u8] = include_bytes!("../../assets/models/stone_bed.glb");
 pub const HEARTH: &[u8] = include_bytes!("../../assets/models/hearth.glb");
@@ -320,6 +322,13 @@ mod tests {
                 let [x, _, z] = vertex.position;
                 assert!(x.abs() < 0.52 && z.abs() < 0.52, "{kind:?}: {x} {z}");
             }
+        }
+        // Факел висит у соседней стены: её поверхность в 0,8 м от середины клетки.
+        for torch in [MeshKind::WallTorch, MeshKind::StoneWallTorch] {
+            let torch = MeshData::new(torch).unwrap();
+            let far = torch.vertices.iter().map(|v| v.position[2]);
+            assert!((-0.82..-0.77).contains(&far.clone().fold(0.0, f32::min)));
+            assert!(far.fold(-1.0, f32::max) < -0.45, "клетка свободна");
         }
         for arm in [MeshKind::WallArm, MeshKind::StoneWallArm] {
             let arm = MeshData::new(arm).unwrap();

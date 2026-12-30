@@ -74,6 +74,8 @@ impl MeshData {
             MeshKind::StoneFloorQuarter => model::load(model::STONE_FLOOR_QUARTER),
             MeshKind::StoneDoor => model::load(model::STONE_DOOR),
             MeshKind::StoneWindow => model::load(model::STONE_WINDOW),
+            MeshKind::WallTorch => model::load(model::WALL_TORCH),
+            MeshKind::StoneWallTorch => model::load(model::STONE_WALL_TORCH),
             MeshKind::StoneTorch => model::load(model::STONE_TORCH),
             MeshKind::StoneBed => model::load(model::STONE_BED),
             MeshKind::Hearth => model::load(model::HEARTH),

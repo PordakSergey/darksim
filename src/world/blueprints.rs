@@ -19,7 +19,8 @@ use super::{
 };
 use crate::config::ConstructionConfig;
 
-/// Место стройки. В одной клетке их может быть три: пол, то, что на нём, и крыша.
+/// Место стройки. В одной клетке их может быть несколько: пол, то, что на
+/// нём, факел на стене и крыша.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct Site {
     pub tile: TilePos,
@@ -27,6 +28,9 @@ pub struct Site {
     pub is_floor: bool,
     #[serde(default)]
     pub is_roof: bool,
+    /// Факел на стене.
+    #[serde(default)]
+    pub is_mounted: bool,
 }
 
 impl Site {
@@ -35,6 +39,7 @@ impl Site {
             tile,
             is_floor: structure.is_underfoot(),
             is_roof: structure == Structure::Roof,
+            is_mounted: structure == Structure::WallTorch,
         }
     }
 }
@@ -96,6 +101,7 @@ impl Blueprints {
             tile,
             is_floor: false,
             is_roof: false,
+            is_mounted: false,
         };
         self.get(site).map(|blueprint| blueprint.design)
     }
@@ -106,12 +112,19 @@ impl Blueprints {
         Some(blueprint.design.material)
     }
 
+    /// Из чего здесь задуман факел на стене.
+    pub fn wall_torch(&self, tile: TilePos) -> Option<Material> {
+        let blueprint = self.get(Site::new(tile, Structure::WallTorch))?;
+        Some(blueprint.design.material)
+    }
+
     /// Из чего здесь задуман пол.
     pub fn floor(&self, tile: TilePos) -> Option<Material> {
         let site = Site {
             tile,
             is_floor: true,
             is_roof: false,
+            is_mounted: false,
         };
         let floor = self.get(site)?.design;
         (floor.structure == Structure::Floor).then_some(floor.material)
@@ -145,11 +158,13 @@ impl Scene {
         let site = Site::new(tile, design.structure);
         self.cancel_blueprint(site);
         if design.structure.is_barrier() {
-            // Под стеной пола не бывает.
+            // Под стеной пола не бывает, а факелу нужна клетка перед ней.
+            self.cancel_blueprint(Site::new(tile, Structure::WallTorch));
             self.cancel_blueprint(Site {
                 tile,
                 is_floor: true,
                 is_roof: false,
+                is_mounted: false,
             });
         }
         let blueprint = Blueprint {
@@ -179,13 +194,16 @@ impl Scene {
             tile,
             is_floor: false,
             is_roof: false,
+            is_mounted: false,
         });
         let floor = self.cancel_blueprint(Site {
             tile,
             is_floor: true,
             is_roof: false,
+            is_mounted: false,
         });
-        roof || standing || floor
+        let torch = self.cancel_blueprint(Site::new(tile, Structure::WallTorch));
+        roof || standing || floor || torch
     }
 
     /// Чертёж готов: превращается в настоящую постройку.
@@ -193,8 +211,8 @@ impl Scene {
         let Some(blueprint) = self.blueprints.sites.remove(&site) else {
             return;
         };
-        if site.is_roof {
-            self.complete_roof(site.tile, blueprint.design);
+        if site.is_roof || site.is_mounted {
+            self.complete_overlay(site.tile, blueprint.design);
             return;
         }
         // Старое разобрали: часть материала возвращается, как при сносе.
@@ -229,14 +247,17 @@ impl Scene {
         self.structures_changed();
     }
 
-    /// Крыша ложится поверх всего и ничего под собой не трогает.
-    fn complete_roof(&mut self, tile: TilePos, design: Design) {
+    /// Крыша и факел на стене ничего в самой клетке не трогают.
+    fn complete_overlay(&mut self, tile: TilePos, design: Design) {
         let place = tile_center(tile.0, tile.1);
         self.sound(Sound::Built(design.material), place);
-        let old = self.structures.roof(tile);
+        let structure = design.structure;
+        let old = match structure {
+            Structure::WallTorch => self.structures.wall_torch(tile),
+            _ => self.structures.roof(tile),
+        };
         self.structures.set(tile, design);
         if let Some(material) = old {
-            let structure = Structure::Roof;
             self.drop_refund(
                 tile,
                 Design {
@@ -255,6 +276,9 @@ impl Scene {
             return self.blueprints.bridge(tile).is_some();
         }
         let standing = self.blueprints.standing(tile);
+        if design.structure == Structure::WallTorch {
+            return standing == Some(Structure::Wall);
+        }
         standing.is_some_and(Structure::is_barrier)
     }
 

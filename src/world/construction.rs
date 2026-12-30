@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use glam::{Mat4, Vec3};
 
 use super::{
-    area::{Area, TilePos},
+    area::{Area, SIDES, TilePos, offset},
     items::{Item, Pile},
     map::{self, TILE_SIZE, TileKind, WATER_LEVEL},
     scene::{Mark, MeshKind, Object, Scene},
@@ -155,6 +155,9 @@ impl Scene {
 
     /// Вызывать после любого изменения готовых построек.
     pub(super) fn structures_changed(&mut self) {
+        for (tile, torch) in self.structures.take_loose_torches() {
+            self.drop_refund(tile, torch);
+        }
         self.structures.update_rooms();
         self.has_structure_changes = true;
     }
@@ -212,6 +215,24 @@ impl Scene {
                 Verdict::Build
             } else {
                 Verdict::Blocked
+            };
+        }
+        if design.structure == Structure::WallTorch {
+            let torch = self.blueprints.wall_torch(tile);
+            let torch = torch.or_else(|| self.structures.wall_torch(tile));
+            // Стена годится и та, которую ещё только построят.
+            let is_wall = |side: &TilePos| {
+                let near = offset(tile, *side);
+                let planned = self.blueprints.standing(near);
+                let wall = planned.or_else(|| self.structures.standing(near));
+                wall == Some(Structure::Wall)
+            };
+            return if has_barrier || !SIDES.iter().any(is_wall) {
+                Verdict::Blocked
+            } else if torch == Some(design.material) {
+                Verdict::Skip
+            } else {
+                Verdict::Build
             };
         }
         if design.structure == Structure::Floor {
@@ -287,7 +308,8 @@ impl Scene {
         for (tile, design) in self.structures.iter() {
             let is_floor = design.structure.is_underfoot();
             // Вместо старого показываем примерку нового, вдвоём они рябят.
-            if replaced.contains(&(tile, is_floor)) {
+            let is_torch = design.structure == Structure::WallTorch;
+            if replaced.contains(&(tile, is_floor, is_torch)) {
                 continue;
             }
             let mark = match self.plan {
@@ -355,8 +377,9 @@ impl Scene {
         }
     }
 
-    /// Что исчезнет, если построить примеряемое: клетка и пол ли это.
-    fn replaced_by_plan(&self) -> BTreeSet<(TilePos, bool)> {
+    /// Что исчезнет, если построить примеряемое: клетка, пол ли это и факел ли
+    /// на стене.
+    fn replaced_by_plan(&self) -> BTreeSet<(TilePos, bool, bool)> {
         let Some(Plan::Build(design, area)) = self.plan else {
             return BTreeSet::new();
         };
@@ -364,10 +387,11 @@ impl Scene {
             return BTreeSet::new();
         }
         let is_floor = design.structure.is_underfoot();
+        let is_torch = design.structure == Structure::WallTorch;
         let tiles = design.tiles(area).into_iter();
         tiles
             .filter(|&tile| self.verdict(tile, design) == Verdict::Build)
-            .map(|tile| (tile, is_floor))
+            .map(|tile| (tile, is_floor, is_torch))
             .collect()
     }
 
@@ -513,6 +537,65 @@ mod tests {
             1
         );
         assert!(scene.structures.room_at((72, 51)).is_some());
+    }
+
+    #[test]
+    fn wall_torch_hangs_over_the_bed_and_falls_with_the_wall() {
+        let mut scene = scene();
+        let (tile, wall) = ((70, 50), (70, 49));
+        let torch = Plan::single(Structure::WallTorch, tile);
+        assert_eq!(scene.execute(torch), 0, "не на чем висеть");
+        scene.build_now(Plan::single(Structure::Bed, tile));
+        // Стена ещё только задумана, но факел к ней уже можно.
+        assert_eq!(scene.execute(Plan::single(Structure::Wall, wall)), 1);
+        assert_eq!(scene.execute(torch), 1);
+        assert_eq!(scene.build_now(torch), 0, "такой чертёж уже есть");
+        assert_eq!(scene.structures.standing(tile), Some(Structure::Bed));
+        assert!(scene.structures.wall_torch(tile).is_some());
+        assert!(scene.walk_cost(tile, tile).is_some());
+        assert_eq!((scene.fires().count(), scene.lights().count()), (1, 1));
+        assert_eq!(
+            scene.build_now(torch.in_stone()),
+            1,
+            "из камня вместо дерева"
+        );
+        assert_eq!(
+            scene.structures.wall_torch(tile),
+            Some(super::super::Material::Stone)
+        );
+
+        // Дверь вместо стены: висеть больше не на чем.
+        scene.build_now(Plan::single(Structure::Door, wall));
+        assert!(scene.structures.wall_torch(tile).is_none());
+        assert_eq!(scene.structures.standing(tile), Some(Structure::Bed));
+
+        // Стена на месте самого факела тоже его снимает.
+        let place = (75, 50);
+        scene.build_now(Plan::single(Structure::Wall, (75, 49)));
+        assert_eq!(
+            scene.build_now(Plan::single(Structure::WallTorch, place)),
+            1
+        );
+        scene.build_now(Plan::single(Structure::Wall, place));
+        assert!(scene.structures.wall_torch(place).is_none());
+        assert_eq!(scene.fires().count(), 0);
+    }
+
+    /// Щёлкнули по стене: факел повиснет с той стороны, на которую смотрим.
+    #[test]
+    fn wall_torch_goes_to_the_side_we_look_at() {
+        use crate::world::picking::Ray;
+        let mut scene = scene();
+        scene.build_now(Plan::walls(Area::between((70, 50), (74, 50))));
+        for (from, expected) in [(4.0, (72, 51)), (-4.0, (72, 49))] {
+            let wall = map::tile_center(72, 50) + Vec3::Y * 0.9;
+            let origin = wall + Vec3::new(0.0, 3.0, from);
+            let direction = (wall - origin).normalize();
+            assert_eq!(
+                scene.tile_before_wall(Ray { origin, direction }),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

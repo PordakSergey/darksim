@@ -46,6 +46,7 @@ impl Rooms {
         design_at: impl Fn(TilePos) -> Option<Design>,
         is_rock: impl Fn(TilePos) -> bool,
         roof: impl Fn(TilePos) -> Option<Material>,
+        has_wall_torch: impl Fn(TilePos) -> bool,
     ) -> Self {
         let at = |tile| design_at(tile).map(|design| design.structure);
         let is_built = |tile| at(tile).is_some_and(Structure::is_barrier);
@@ -112,7 +113,8 @@ impl Rooms {
                         Material::Stone => walls.stone += 1,
                     }
                 }
-                let torches = tiles.iter().filter(is_torch).count();
+                let on_walls = tiles.iter().filter(|&&tile| has_wall_torch(tile)).count();
+                let torches = tiles.iter().filter(is_torch).count() + on_walls;
                 let is_hearth = |tile: &TilePos| at(*tile) == Some(Structure::Hearth);
                 let hearths = tiles.iter().copied().filter(is_hearth).collect();
                 found.rooms.push(Room {
@@ -167,6 +169,7 @@ mod tests {
             |tile| at(tile).map(Design::from),
             |_| false,
             |_| None,
+            |_| false,
         )
     }
 
@@ -203,13 +206,13 @@ mod tests {
             is_mountain && !cave.contains(tile) && !valley.contains(tile) && !is_path
         };
         let with_door = |tile| (tile == entrance).then_some(Design::from(Structure::Door));
-        let rooms = Rooms::find(Grid::default(), with_door, is_rock, |_| None);
+        let rooms = Rooms::find(Grid::default(), with_door, is_rock, |_| None, |_| false);
         assert_eq!(rooms.rooms.len(), 1);
         let room = rooms.at((21, 21)).unwrap();
         assert_eq!((room.tiles.len(), room.doors), (9, 1));
         assert_eq!((room.walls.wood, room.walls.rock), (1, 11));
         assert!(
-            Rooms::find(Grid::default(), |_| None, is_rock, |_| None)
+            Rooms::find(Grid::default(), |_| None, is_rock, |_| None, |_| false)
                 .rooms
                 .is_empty()
         );

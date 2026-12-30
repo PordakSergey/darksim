@@ -48,7 +48,7 @@ fn fire(scene: &Scene, ears: Vec3) -> f32 {
     let fires = scene.structures().iter().filter_map(|((x, z), design)| {
         let loud = match design.structure {
             Structure::Hearth if scene.is_burning((x, z)) => 1.0,
-            Structure::Torch => TORCH,
+            Structure::Torch | Structure::WallTorch => TORCH,
             _ => return None,
         };
         Some(loud * heard_at(ears, map::tile_center(x, z)))

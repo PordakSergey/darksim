@@ -15,6 +15,8 @@ pub enum Structure {
     Window,
     Door,
     Torch,
+    /// Висит на стене соседней клетки, а под ним можно ходить и ставить мебель.
+    WallTorch,
     Bed,
     /// Греет, пока в нём горят дрова. Деревянный: костёр в кольце камней.
     Hearth,
@@ -29,6 +31,10 @@ impl Structure {
     /// Стоит ли это поперёк дороги: отделяет ли комнату от улицы.
     pub fn is_barrier(self) -> bool {
         matches!(self, Self::Wall | Self::Window | Self::Door)
+    }
+
+    pub fn is_torch(self) -> bool {
+        matches!(self, Self::Torch | Self::WallTorch)
     }
 
     /// Лежит ли под ногами. Пол и мост в одной клетке не встречаются: пол

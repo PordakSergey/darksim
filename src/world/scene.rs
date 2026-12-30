@@ -8,7 +8,7 @@ use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    area::TilePos,
+    area::{SIDES, TilePos, offset},
     blueprints::Blueprints,
     bushes::Bushes,
     construction::Plan,
@@ -78,6 +78,8 @@ pub enum MeshKind {
     StoneDoor,
     StoneWindow,
     StoneTorch,
+    WallTorch,
+    StoneWallTorch,
     StoneBed,
     Hearth,
     StoneHearth,
@@ -126,7 +128,7 @@ pub enum MeshKind {
 }
 
 impl MeshKind {
-    pub const ALL: [Self; 69] = [
+    pub const ALL: [Self; 71] = [
         Self::Cube,
         Self::Plane,
         Self::Spruce,
@@ -162,6 +164,8 @@ impl MeshKind {
         Self::StoneDoor,
         Self::StoneWindow,
         Self::StoneTorch,
+        Self::WallTorch,
+        Self::StoneWallTorch,
         Self::StoneBed,
         Self::Hearth,
         Self::StoneHearth,
@@ -610,6 +614,25 @@ impl Scene {
         Some((tile.x as i32, tile.y as i32))
     }
 
+    /// Куда повесить факел: щёлкают по самой стене, а висит он в клетке перед
+    /// ней, с той стороны, куда попал луч.
+    pub fn tile_before_wall(&self, ray: Ray) -> Option<TilePos> {
+        let tile = self.tile_under(ray)?;
+        let Some((wall, distance)) = self.wall_under(ray).filter(|&(wall, _)| wall == tile) else {
+            return Some(tile);
+        };
+        let hit = ray.origin + ray.direction * distance - map::tile_center(wall.0, wall.1);
+        let towards = |side: TilePos| hit.x * side.0 as f32 + hit.z * side.1 as f32;
+        let is_free = |side: &TilePos| {
+            let near = offset(wall, *side);
+            let standing = self.structures.standing(near);
+            self.is_buildable(near) && !standing.is_some_and(Structure::is_barrier)
+        };
+        let free = SIDES.into_iter().filter(is_free);
+        let side = free.max_by(|&a, &b| towards(a).total_cmp(&towards(b)));
+        Some(side.map_or(tile, |side| offset(wall, side)))
+    }
+
     /// Клетка, крыша которой под курсором. Скаты для этого считаем плоскими,
     /// на средней высоте.
     pub fn roof_under(&self, ray: Ray) -> Option<TilePos> {
@@ -657,9 +680,10 @@ impl Scene {
         let torches = self
             .structures
             .iter()
-            .filter(|(_, design)| design.structure == Structure::Torch)
-            .map(move |((x, z), _)| {
+            .filter(|(_, design)| design.structure.is_torch())
+            .map(move |((x, z), design)| {
                 let place = map::tile_center(x, z).with_y(self.tile_height((x, z)));
+                let place = place + self.structures.flame_shift((x, z), design);
                 Light::torch(place, darkness((x, z))).flickering(seconds, fires::seed((x, z)))
             });
         let fires = self.hearths.tiles().filter(|&tile| self.is_burning(tile));
@@ -677,7 +701,7 @@ impl Scene {
         let mut mask = vec![0; side * side];
         for ((x, z), design) in self.structures.iter() {
             mask[z as usize * side + x as usize] = match design.structure {
-                Structure::Torch => continue,
+                Structure::Torch | Structure::WallTorch => continue,
                 Structure::Hearth => MELTED,
                 _ => COVERED,
             };

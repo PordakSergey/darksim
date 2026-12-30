@@ -42,6 +42,7 @@ pub fn structure_name(structure: Structure) -> &'static str {
         Structure::Window => "окно",
         Structure::Door => "дверь",
         Structure::Torch => "факел",
+        Structure::WallTorch => "настенный факел",
         Structure::Bed => "кровать",
         Structure::Hearth => "очаг",
         Structure::Roof => "крыша",

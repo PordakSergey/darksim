@@ -663,7 +663,11 @@ impl App {
             if on_toolbar && !tool.is_dragging() {
                 return None;
             }
-            let tile = self.scene.tile_under(self.cursor_ray()?)?;
+            let ray = self.cursor_ray()?;
+            let tile = match tool.tool {
+                Tool::Build(Structure::WallTorch) => self.scene.tile_before_wall(ray)?,
+                _ => self.scene.tile_under(ray)?,
+            };
             Some(tool.plan(tile, self.toolbar.material))
         });
         self.scene.set_plan(plan);

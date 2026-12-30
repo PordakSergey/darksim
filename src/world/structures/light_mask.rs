@@ -29,6 +29,7 @@ pub fn build(structures: &Structures) -> Vec<u8> {
             Structure::Wall | Structure::Door => OPAQUE,
             Structure::Window => WINDOW,
             Structure::Torch
+            | Structure::WallTorch
             | Structure::Bed
             | Structure::Hearth
             | Structure::Floor

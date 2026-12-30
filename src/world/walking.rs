@@ -48,7 +48,8 @@ impl Scene {
             Some(Structure::Wall | Structure::Window | Structure::Torch | Structure::Hearth) => {
                 return None;
             }
-            Some(Structure::Floor | Structure::Bridge | Structure::Roof) | None => {}
+            Some(Structure::Floor | Structure::Bridge | Structure::Roof | Structure::WallTorch)
+            | None => {}
         }
         let ground = if has_bridge(to) {
             1.0

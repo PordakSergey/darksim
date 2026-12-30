@@ -135,6 +135,27 @@ def torch():
     return b.finish()
 
 
+def wall_torch():
+    """Факел на стене. Ноль в середине клетки, стена сзади (+Y), как у кровати.
+    Под ним пусто: клетку он не занимает."""
+    b = Builder("wall_torch", 32)
+    b.box((0, 0.755, 0.52), (0.13, 0.05, 0.34), "timber", None, 0.006)
+    b.beam((0, 0.755, 0.42), (0, 0.60, 0.74), 0.05, "timber")
+    b.beam((0, 0.755, 0.60), (0, 0.64, 0.64), 0.03, "iron")
+    bowl(b, 0.60, 0.74)
+    return b.finish()
+
+
+def bowl(b, y, z):
+    """Железная корзина для огня."""
+    b.box((0, y, z), (0.16, 0.16, 0.03), "iron")
+    for k in range(6):
+        angle = math.tau * k / 6
+        out = Vector((math.cos(angle), math.sin(angle), 0))
+        place = Vector((0, y, z))
+        b.beam(place + out * 0.07, place + out * 0.115 + Vector((0, 0, 0.14)), 0.02, "iron")
+
+
 def floor():
     b = Builder("floor", 21)
     b.box((0, 0, 0.005), (1.0, 1.0, 0.03), "timber")
@@ -324,6 +345,16 @@ def stone_torch():
     return b.finish()
 
 
+def stone_wall_torch():
+    """Факел на каменном выступе. Место огня то же, что у деревянного."""
+    b = Builder("stone_wall_torch", 75)
+    b.box((0, 0.745, 0.53), (0.24, 0.09, 0.36), "stone_light", None, 0.010)
+    b.box((0, 0.690, 0.59), (0.17, 0.16, 0.11), "stone", None, 0.008)
+    b.box((0, 0.630, 0.685), (0.20, 0.24, 0.08), "stone_light", None, 0.008)
+    bowl(b, 0.60, 0.74)
+    return b.finish()
+
+
 def stone_bed():
     """Каменное ложе. Размеры и высота тюфяка те же, что у деревянной кровати."""
     b = Builder("stone_bed", 74)
@@ -417,7 +448,7 @@ def stone_chimney():
 def sample():
     """Для картинки: собирает из деталей угол комнаты с дверью и полом."""
     scene = bpy.context.scene.collection
-    parts = {name: bpy.data.objects[name] for name in ("wall_post", "wall_arm", "door", "door_leaf", "window", "floor", "floor_quarter", "torch", "bed", "blanket", "stone_wall_post", "stone_wall_arm", "stone_floor", "stone_floor_quarter", "stone_door", "stone_window", "stone_torch", "stone_bed", "hearth", "stone_hearth", "chimney", "stone_chimney")}
+    parts = {name: bpy.data.objects[name] for name in ("wall_post", "wall_arm", "door", "door_leaf", "window", "floor", "floor_quarter", "torch", "wall_torch", "stone_wall_torch", "bed", "blanket", "stone_wall_post", "stone_wall_arm", "stone_floor", "stone_floor_quarter", "stone_door", "stone_window", "stone_torch", "stone_bed", "hearth", "stone_hearth", "chimney", "stone_chimney")}
 
     def put(name, x, y, angle=0.0):
         copy = parts[name].copy()
@@ -439,6 +470,8 @@ def sample():
     put("window", -1, -1)
     put("stone_window", 0, 2)
     put("stone_torch", 1, 0.6)
+    put("wall_torch", -1, 1)
+    put("stone_wall_torch", 1, 1)
     put("bed", -1, 1)
     put("stone_bed", 0, 1)
     for x, name in ((-1.0, "hearth"), (1.0, "stone_hearth")):
@@ -452,7 +485,7 @@ def sample():
         part.hide_render = True
 
 
-run("structures", [wall_post, wall_arm, door, door_leaf, window, floor, floor_quarter, torch, bed, blanket,
+run("structures", [wall_post, wall_arm, door, door_leaf, window, floor, floor_quarter, torch, wall_torch, bed, blanket,
                    stone_wall_post, stone_wall_arm, stone_floor, stone_floor_quarter,
-                   stone_door, stone_window, stone_torch, stone_bed,
+                   stone_door, stone_window, stone_torch, stone_wall_torch, stone_bed,
                    hearth, stone_hearth, chimney, stone_chimney], sample)

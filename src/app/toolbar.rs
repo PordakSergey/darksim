@@ -123,6 +123,7 @@ impl Toolbar {
             KeyCode::Digit7 => 6,
             KeyCode::Digit8 => 7,
             KeyCode::Digit9 => 8,
+            KeyCode::Digit0 => 9,
             _ => return None,
         };
         let tools = self.open.unwrap_or(Category::Build).tools();
@@ -209,7 +210,8 @@ impl Toolbar {
             Press::Tool(tool) => {
                 let tools = self.open.map_or_else(Vec::new, Category::tools);
                 let number = tools.iter().position(|&other| other == tool);
-                let hotkey = number.map_or_else(String::new, |i| (i + 1).to_string());
+                // Десятый инструмент на клавише 0.
+                let hotkey = number.map_or_else(String::new, |i| ((i + 1) % 10).to_string());
                 (hotkey, capitalized(tool.name()))
             }
             Press::Material(material) => {
@@ -369,7 +371,7 @@ mod tests {
     #[test]
     fn every_building_is_in_one_group() {
         let tools = Category::Build.tools();
-        assert_eq!(tools.len(), 9, "у каждой постройки своя цифра");
+        assert_eq!(tools.len(), 10, "у каждой постройки своя цифра");
         for (index, &tool) in tools.iter().enumerate() {
             assert_eq!(tools.iter().position(|&other| other == tool), Some(index));
             let mut toolbar = Toolbar::default();
@@ -390,6 +392,11 @@ mod tests {
         toolbar.toggle(Category::Orders);
         assert_eq!(toolbar.tool_for_key(KeyCode::Digit1), Some(Tool::Chop));
         assert_eq!(toolbar.tool_for_key(KeyCode::Digit8), None);
+        let hearth = Tool::Build(Structure::Hearth);
+        let mut fresh = Toolbar::default();
+        assert_eq!(fresh.tool_for_key(KeyCode::Digit0), Some(hearth));
+        fresh.show(hearth);
+        assert_eq!(fresh.caption(Press::Tool(hearth)).0, "0");
         toolbar.toggle(Category::Orders);
         assert_eq!(toolbar.open, None, "второе нажатие закрывает");
         toolbar.toggle_table();

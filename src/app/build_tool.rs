@@ -23,6 +23,8 @@ pub enum Tool {
 impl Tool {
     pub fn name(self) -> &'static str {
         match self {
+            // Раздел и так называется «Освещение», а кнопка узкая.
+            Self::Build(Structure::WallTorch) => "настенный",
             Self::Build(structure) => structure_name(structure),
             Self::Demolish => "снос",
             Self::Chop => "рубка",
@@ -59,6 +61,9 @@ impl Tool {
                     "Протяните над водой от берега: строят с суши, клетка за клеткой"
                 }
                 Structure::Torch => "Щёлкните, где поставить",
+                Structure::WallTorch => {
+                    "Щёлкните по стене с нужной стороны: место на полу останется свободным"
+                }
                 Structure::Bed => "Щёлкните, где поставить: изголовье встанет к стене",
                 Structure::Hearth => "Щёлкните, где поставить: греет комнату, дрова принесут сами",
                 Structure::Roof => {

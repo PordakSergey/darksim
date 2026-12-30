@@ -7,6 +7,7 @@ mod light_mask;
 mod parts;
 mod roofs;
 mod rooms;
+mod wall_torches;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -51,6 +52,9 @@ pub struct Structures {
     /// Крыша над клеткой: третий слой, поверх стен и мебели.
     #[serde(with = "crate::save::pairs")]
     roofs: BTreeMap<TilePos, Material>,
+    /// Факелы на стенах. Ключ это клетка, перед которой висит факел, а не стена.
+    #[serde(with = "crate::save::pairs")]
+    wall_torches: BTreeMap<TilePos, Material>,
     /// Скалы: к ним примыкают стены, и комнату они замыкают наравне со стенами.
     #[serde(skip)]
     rocks: BTreeSet<TilePos>,
@@ -119,13 +123,17 @@ impl Structures {
             self.roofs.insert(tile, design.material);
             return;
         }
+        if design.structure == Structure::WallTorch {
+            self.wall_torches.insert(tile, design.material);
+            return;
+        }
         if design.structure.is_barrier() {
             self.floors.remove(&tile);
         }
         self.standing.insert(tile, design);
     }
 
-    /// Сносит верхнее: крышу, потом то, что стоит в клетке, потом пол или мост.
+    /// Сносит верхнее: крышу, потом факел на стене, потом то, что стоит в клетке, потом пол или мост.
     /// Возвращает то, что снёс.
     pub fn remove(&mut self, tile: TilePos) -> Option<Design> {
         if let Some(material) = self.roofs.remove(&tile) {
@@ -133,6 +141,9 @@ impl Structures {
                 structure: Structure::Roof,
                 material,
             });
+        }
+        if let Some(material) = self.wall_torches.remove(&tile) {
+            return Some(wall_torch_of(material));
         }
         let standing = self.standing.remove(&tile);
         standing
@@ -147,7 +158,9 @@ impl Structures {
         let standing = self.standing.iter().map(|(&tile, &what)| (tile, what));
         let bridges = self.bridges.iter();
         let bridges = bridges.map(|(&tile, &material)| (tile, bridge_of(material)));
-        floors.chain(bridges).chain(standing)
+        let torches = self.wall_torches.iter();
+        let torches = torches.map(|(&tile, &material)| (tile, wall_torch_of(material)));
+        floors.chain(bridges).chain(standing).chain(torches)
     }
 
     /// Блоки, по которым мышь попадает в стену, окно или дверь. Начало координат
@@ -197,6 +210,7 @@ impl Structures {
             |tile| self.standing_design(tile),
             |tile| self.rocks.contains(&tile),
             |tile| self.roof(tile),
+            |tile| self.wall_torch(tile).is_some(),
         );
     }
 
@@ -226,6 +240,10 @@ impl Structures {
         if design.structure == Structure::Bridge {
             let shore = |tile| self.shore(tile, &planned);
             return bridges::objects(tile, design.material, ground, shore);
+        }
+        if design.structure == Structure::WallTorch {
+            let is_wall = |near| self.holds_torch(tile, near, &planned);
+            return parts::objects(tile, design, ground, is_wall, |_| None);
         }
         let mut parts = parts::objects(
             tile,
@@ -265,6 +283,13 @@ impl Structures {
 fn bridge_of(material: Material) -> Design {
     Design {
         structure: Structure::Bridge,
+        material,
+    }
+}
+
+fn wall_torch_of(material: Material) -> Design {
+    Design {
+        structure: Structure::WallTorch,
         material,
     }
 }

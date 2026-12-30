@@ -283,6 +283,9 @@ mod tests {
         scene.build_now(Plan::walls(near(3, -2, 7, 2)));
         scene.build_now(Plan::single(Structure::Door, (x + 3, z)));
         scene.build_now(Plan::single(Structure::Hearth, (x + 5, z)));
+        scene.build_now(Plan::single(Structure::WallTorch, (x + 4, z - 1)));
+        assert!(scene.structures().wall_torch((x + 4, z - 1)).is_some());
+        scene.execute(Plan::single(Structure::WallTorch, (x + 6, z + 1)));
         scene.build_now(Plan::roof(near(3, -2, 5, 2)));
         scene.execute(Plan::roof(near(6, -2, 7, 2)));
         scene.execute(Plan::floor(near(4, -1, 6, 1)).in_stone());
@@ -359,6 +362,7 @@ mod tests {
         assert!(scene.execute(Plan::floor(near)) > 0);
         let text = to_text(1, &scene, &Camera::new()).unwrap();
         let older = text.replace(",\"is_roof\":false", "");
+        let older = older.replace(",\"is_mounted\":false", "");
         assert!(older != text, "нечего убирать");
         assert!(read(&older).is_ok(), "{:#}", read(&older).err().unwrap());
     }

@@ -67,9 +67,11 @@ pub fn objects(
             parts.extend(floor_under_wall(tile, center, &floor));
             parts
         }
-        Structure::Bed => {
+        // Кровать изголовьем к стене, факел на стене. Для него «преграда» это
+        // только сплошная стена, об этом заботится `planned_objects`.
+        Structure::Bed | Structure::WallTorch => {
             let turns = bed_turns(tile, is_barrier);
-            vec![part(mesh(Structure::Bed), center, turns)]
+            vec![part(mesh(design.structure), center, turns)]
         }
         // Настоящую крышу рисует `render/roof.rs`, а это плита для чертежа.
         Structure::Roof => {
@@ -89,6 +91,7 @@ fn mesh_of(structure: Structure, material: Material) -> MeshKind {
         Structure::Window => (MeshKind::Window, MeshKind::StoneWindow),
         Structure::Door => (MeshKind::Door, MeshKind::StoneDoor),
         Structure::Torch => (MeshKind::Torch, MeshKind::StoneTorch),
+        Structure::WallTorch => (MeshKind::WallTorch, MeshKind::StoneWallTorch),
         Structure::Bed => (MeshKind::Bed, MeshKind::StoneBed),
         Structure::Hearth => (MeshKind::Hearth, MeshKind::StoneHearth),
         Structure::Floor => (MeshKind::Floor, MeshKind::StoneFloor),
