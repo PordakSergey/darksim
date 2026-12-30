@@ -8,6 +8,8 @@
 
 // Вид сверху: закрытые постройками клетки и скалы, которые велено выкопать.
 layout(set = 0, binding = 3) uniform sampler2D cover_map;
+// Сумрак под крышами (см. src/world/structures/gloom.rs).
+layout(set = 0, binding = 4) uniform sampler2D gloom_map;
 
 #include "noise.glsl"
 #include "air.glsl"
@@ -48,6 +50,17 @@ float ground_grain() {
         strength *= 0.95;
     }
     return 1.0 + grain;
+}
+
+// Света в тёмной комнате почти нет, но очертания угадываются.
+const vec3 DARKEST = vec3(0.034, 0.037, 0.050);
+
+// Сколько дневного света доходит до точки: 1 на улице, 0 в глухой комнате.
+float daylight(vec3 position, vec3 normal) {
+    float map_length = float(textureSize(gloom_map, 0).x) * MASK_CELL;
+    // Отступаем от стены на ту сторону, куда она смотрит.
+    vec2 place = position.xz + normal.xz * 0.3;
+    return 1.0 - textureLod(gloom_map, place / map_length, 0.0).r;
 }
 
 // Помечена ли клетка скалы. Значение совпадает с MINE_MARK в src/world/scene.rs.
@@ -137,7 +150,16 @@ void main() {
         sun *= sun_visibility(in_position, shape) * cloud_light(in_position.xz);
     }
     vec3 local = local_light(in_position, normal, is_roof ? 0.0 : LIGHT_WRAP);
-    vec3 light = globals.ambient.rgb + globals.sun_color.rgb * sun + local;
+    vec3 sky_light = globals.ambient.rgb;
+    float day = is_roof ? 1.0 : daylight(in_position, shape);
+    if (day < 1.0) {
+        // Солнце в дом не попадает, даже когда крыша растворилась и видно, что
+        // внутри. А свет неба и немного солнечного проходят через окна.
+        sun *= day * day;
+        sky_light += globals.sun_color.rgb * 0.20 * smoothstep(0.0, 0.3, 1.0 - day);
+        sky_light = max(sky_light * day, min(globals.ambient.rgb, DARKEST));
+    }
+    vec3 light = sky_light + globals.sun_color.rgb * sun + local;
 
     // Магия и огонь светятся всегда, окна (отрицательное значение) в темноте.
     // Днём окно почти чёрное: внутри дома темнее, чем снаружи.
@@ -221,7 +243,7 @@ void main() {
 
     // В комнатах тумана нет. Магию и огонь он приглушает, но не прячет.
     if (is_roof || !is_sheltered(in_position.xz)) {
-        float mist = mist_amount(in_position, 1.0) * (1.0 - 0.6 * abs(glow));
+        float mist = mist_amount(in_position, 1.0) * (1.0 - 0.6 * abs(glow)) * smoothstep(0.3, 0.9, day);
         color = mix(color, mist_color(local), mist);
         glow *= 1.0 - mist;
     }

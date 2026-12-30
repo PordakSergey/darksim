@@ -19,8 +19,8 @@ const VERTEX_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scene.ver
 const FRAGMENT_SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv"));
 
 /// Что в таблице шейдера: общие данные кадра, карта теней, преграды для света,
-/// закрытые постройками клетки.
-pub const SET_KINDS: [vk::DescriptorType; 4] = [UNIFORM, TEXTURE, TEXTURE, TEXTURE];
+/// закрытые постройками клетки, сумрак под крышами.
+pub const SET_KINDS: [vk::DescriptorType; 5] = [UNIFORM, TEXTURE, TEXTURE, TEXTURE, TEXTURE];
 
 /// Откуда смотрим и куда рисуем.
 pub struct View<'a> {
@@ -61,6 +61,7 @@ impl ScenePass {
                 (TEXTURE, fragment),
                 (TEXTURE, fragment),
                 (TEXTURE, both),
+                (TEXTURE, fragment),
             ],
         )?;
         let pipeline = |cull_back| {

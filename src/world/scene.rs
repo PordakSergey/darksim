@@ -646,7 +646,12 @@ impl Scene {
 
     /// Все местные огни: магия и факелы.
     pub fn lights(&self) -> impl Iterator<Item = Light> {
-        let lamps = Sky::at(self.time).lamps;
+        let night = Sky::at(self.time).lamps;
+        // Под крышей темно весь день, и огонь там виден как ночью.
+        let darkness = move |tile| {
+            let is_indoors = self.structures.roof(tile).is_some();
+            if is_indoors { 1.0 } else { night }
+        };
         let seconds = self.wind.seconds();
         let magic = self.objects.values().filter_map(Light::of);
         let torches = self
@@ -655,12 +660,12 @@ impl Scene {
             .filter(|(_, design)| design.structure == Structure::Torch)
             .map(move |((x, z), _)| {
                 let place = map::tile_center(x, z).with_y(self.tile_height((x, z)));
-                Light::torch(place, lamps).flickering(seconds, fires::seed((x, z)))
+                Light::torch(place, darkness((x, z))).flickering(seconds, fires::seed((x, z)))
             });
         let fires = self.hearths.tiles().filter(|&tile| self.is_burning(tile));
         let fires = fires.map(move |(x, z)| {
             let place = map::tile_center(x, z).with_y(self.tile_height((x, z)));
-            Light::hearth(place, lamps).flickering(seconds, fires::seed((x, z)))
+            Light::hearth(place, darkness((x, z))).flickering(seconds, fires::seed((x, z)))
         });
         magic.chain(torches).chain(fires)
     }
@@ -702,6 +707,11 @@ impl Scene {
             mask[z as usize * side + x as usize] = MINE_MARK;
         }
         mask
+    }
+
+    /// Где под крышами темно и днём (см. `structures/gloom.rs`).
+    pub fn gloom(&self) -> Vec<u8> {
+        self.structures.gloom()
     }
 
     /// Карта преград для света (см. `structures/light_mask.rs`).

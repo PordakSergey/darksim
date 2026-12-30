@@ -111,6 +111,8 @@ pub struct Renderer {
     light_mask: MapTexture,
     /// Клетки, закрытые полом и стенами: травы там не видно.
     cover_mask: MapTexture,
+    /// Где под крышами темно.
+    gloom: MapTexture,
     water: Water,
     scene_pass: ScenePass,
     fire: FirePass,
@@ -141,9 +143,9 @@ pub struct Renderer {
 }
 
 /// Вписывает картинки «вид сверху» в таблицы шейдеров этого кадра.
-fn write_masks(ctx: &Context, frame: &FrameData, light: &MapTexture, cover: &MapTexture) {
+fn write_masks(ctx: &Context, frame: &FrameData, [light, cover, gloom]: [&MapTexture; 3]) {
     for set in [frame.set, frame.mirror_set] {
-        for (binding, texture) in [(2, light), (3, cover)] {
+        for (binding, texture) in [(2, light), (3, cover), (4, gloom)] {
             let view = texture.image.views[0];
             descriptors::write_texture(ctx, set, binding, view, texture.sampler);
         }
@@ -169,6 +171,7 @@ impl Renderer {
         let timer = GpuTimer::new(&ctx, FRAMES_IN_FLIGHT)?;
         let light_mask = MapTexture::new(&mut ctx, command_pool, "преграды для света")?;
         let cover_mask = MapTexture::new(&mut ctx, command_pool, "закрытые клетки")?;
+        let gloom = MapTexture::new(&mut ctx, command_pool, "сумрак под крышами")?;
         let fire = FirePass::new(&ctx, scene_pass.set_layout)?;
         let smoke = SmokePass::new(&ctx, scene_pass.set_layout)?;
         let rain = RainPass::new(&ctx, scene_pass.set_layout)?;
@@ -193,7 +196,7 @@ impl Renderer {
                 descriptors::write_uniform(&ctx, set, 0, globals.handle);
                 shadow.write_to(&ctx, set);
             }
-            write_masks(&ctx, &frame, &light_mask, &cover_mask);
+            write_masks(&ctx, &frame, [&light_mask, &cover_mask, &gloom]);
             frames.push(frame);
         }
 
@@ -206,6 +209,7 @@ impl Renderer {
             shadow,
             light_mask,
             cover_mask,
+            gloom,
             water,
             scene_pass,
             fire,
@@ -239,12 +243,18 @@ impl Renderer {
             old.destroy(&mut self.ctx);
         }
         let (pool, side) = (self.command_pool, data.side);
-        let is_new = self
-            .light_mask
-            .resize(&mut self.ctx, pool, side * MASK_DETAIL)?;
-        if self.cover_mask.resize(&mut self.ctx, pool, side)? || is_new {
+        let mut is_new = false;
+        for (mask, size) in [
+            (&mut self.light_mask, side * MASK_DETAIL),
+            (&mut self.cover_mask, side),
+            (&mut self.gloom, side * MASK_DETAIL),
+        ] {
+            is_new |= mask.resize(&mut self.ctx, pool, size)?;
+        }
+        if is_new {
+            let masks = [&self.light_mask, &self.cover_mask, &self.gloom];
             for frame in &self.frames {
-                write_masks(&self.ctx, frame, &self.light_mask, &self.cover_mask);
+                write_masks(&self.ctx, frame, masks);
             }
         }
         self.terrain = Some(Terrain::upload(&mut self.ctx, pool, &data.chunks)?);
@@ -284,6 +294,8 @@ impl Renderer {
         self.ctx.wait_idle();
         self.light_mask
             .write(&mut self.ctx, self.command_pool, &scene.light_mask())?;
+        self.gloom
+            .write(&mut self.ctx, self.command_pool, &scene.gloom())?;
         self.roofs.set(&mut self.ctx, self.command_pool, scene)?;
         self.set_cover(scene)
     }
@@ -613,6 +625,7 @@ impl Drop for Renderer {
         self.scene_pass.destroy(ctx);
         self.water.destroy(ctx);
         self.cover_mask.destroy(ctx);
+        self.gloom.destroy(ctx);
         self.light_mask.destroy(ctx);
         self.shadow.destroy(ctx);
         // Дальше Rust сам уничтожит `ctx` (см. Drop в context.rs), затем `window`.

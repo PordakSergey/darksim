@@ -2,6 +2,7 @@
 
 mod bridges;
 mod design;
+mod gloom;
 mod light_mask;
 mod parts;
 mod roofs;

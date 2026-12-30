@@ -41,21 +41,21 @@ impl Light {
     }
 
     /// Горящий очаг в точке `base`: ярче факела и светит дальше.
-    pub fn hearth(base: Vec3, night: f32) -> Self {
+    pub fn hearth(base: Vec3, darkness: f32) -> Self {
         Self {
             position: base + Vec3::Y * 0.7,
             radius: 8.0,
-            color: Vec3::new(4.6, 1.75, 0.45) * (0.35 + 0.65 * night),
+            color: Vec3::new(4.6, 1.75, 0.45) * (0.35 + 0.65 * darkness),
         }
     }
 
-    /// Факел, стоящий в точке `base`. `night`: 0 днём, 1 ночью. Горит он
+    /// Факел, стоящий в точке `base`. `darkness`: 0 днём, 1 ночью и под крышей. Горит он
     /// всегда, но глаз привыкает к солнцу, и днём огонь почти не заметен.
-    pub fn torch(base: Vec3, night: f32) -> Self {
+    pub fn torch(base: Vec3, darkness: f32) -> Self {
         Self {
             position: base + Vec3::Y * 0.9,
             radius: 6.5,
-            color: Vec3::new(3.4, 1.45, 0.42) * (0.25 + 0.75 * night),
+            color: Vec3::new(3.4, 1.45, 0.42) * (0.25 + 0.75 * darkness),
         }
     }
 }
