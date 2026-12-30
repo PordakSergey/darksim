@@ -231,7 +231,7 @@ pub fn panel(scene: &Scene) -> Option<Panel> {
     let title = line(super::toolbar::capitalized(name), Tone::Title);
     let details = details.into_iter().map(|text| line(text, Tone::Normal));
     Some(Panel {
-        anchor: Anchor::BottomLeft,
+        anchor: Anchor::BottomLeft(0),
         lines: std::iter::once(title).chain(details).collect(),
         dims_screen: false,
     })

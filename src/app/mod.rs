@@ -4,6 +4,7 @@
 //! когда что-то происходит.
 
 mod build_tool;
+mod categories;
 mod debug_info;
 mod duty_table;
 mod graphics;
@@ -17,6 +18,7 @@ mod speed;
 mod stock;
 mod thing_info;
 mod title;
+mod tool_window;
 mod toolbar;
 
 use std::{sync::Arc, time::Instant};
@@ -34,6 +36,7 @@ use winit::{
 
 use self::{
     build_tool::{BuildTool, Tool},
+    categories::Category,
     debug_info::{DebugInfo, FrameTimes},
     input::Input,
     loading::Loading,
@@ -42,7 +45,7 @@ use self::{
     speed::Speed,
     thing_info::{date_text, degrees, material_name, weather_name},
     title::Title,
-    toolbar::{Category, Press, Toolbar, View, capitalized},
+    toolbar::{Press, Toolbar, View, capitalized},
 };
 use crate::{
     audio::{Audio, Effect, Volume},
@@ -275,14 +278,23 @@ impl App {
         ));
         stock.anchor = Anchor::TopRight;
         let mut panels = vec![stock];
-        // Таблица занимает это же место.
-        if self.toolbar.is_table_open {
+        // Таблица и окно инструментов занимают это же место.
+        if self.toolbar.is_table_open || self.toolbar.open.is_some() {
             return panels;
         }
+        let mut chosen = Vec::new();
         if let Some(settler) = self.scene.selected_settler() {
-            panels.push(settler_info::panel(settler, &self.scene));
+            chosen.push(settler_info::panel(settler, &self.scene));
         }
-        panels.extend(thing_info::panel(&self.scene));
+        chosen.extend(thing_info::panel(&self.scene));
+        // Угол занят столбиком кнопок, встаём справа от него.
+        if let Some((cell, screen)) = self.ui_metrics() {
+            let column = self.toolbar.column(cell, screen);
+            for panel in &mut chosen {
+                panel.anchor = Anchor::BottomLeft((column.min.x + column.size.x) as u32);
+            }
+        }
+        panels.extend(chosen);
         panels
     }
 
@@ -437,11 +449,12 @@ impl App {
     /// Где стоят кнопки скорости.
     fn speed_layout(&self) -> Option<speed::Layout> {
         let (cell, screen) = self.ui_metrics()?;
+        let corner = self.toolbar.corner(cell, screen);
         Some(speed::Layout {
             cell,
             screen,
-            toolbar_right: self.toolbar.right(cell, screen),
-            toolbar_top: self.toolbar.top(cell, screen),
+            toolbar_right: corner.x,
+            toolbar_top: corner.y,
         })
     }
 
@@ -451,7 +464,7 @@ impl App {
         self.toolbar.is_table_open.then(|| duty_table::Layout {
             cell,
             screen,
-            bottom: self.toolbar.top(cell, screen),
+            column: self.toolbar.column(cell, screen),
         })
     }
 
@@ -470,6 +483,8 @@ impl App {
     fn show_settler(&mut self, place: Option<Vec3>) {
         if let Some(place) = place {
             self.camera.look_at(place);
+            // Окно закрывало бы сведения о поселенце.
+            self.toolbar.open = None;
             self.order_refused = false;
             self.update_title();
         }
@@ -563,6 +578,12 @@ impl App {
         }
         match self.toolbar.press_at(cursor, cell, screen) {
             Some(Press::Category(category)) => self.toggle_category(category),
+            Some(Press::Close) => self.close_window(),
+            // Инструмент из другого раздела остался бы в руках незаметно.
+            Some(Press::Group(group)) => {
+                self.select_tool(None);
+                self.toolbar.group = group;
+            }
             Some(Press::Duties) => self.toggle_table(),
             Some(Press::Material(material)) => self.toolbar.material = material,
             // Повторное нажатие на выбранный инструмент убирает его.
@@ -572,6 +593,14 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// Убирает окно инструментов вместе с выбранным инструментом.
+    fn close_window(&mut self) {
+        if self.build_tool.is_some() {
+            self.select_tool(None);
+        }
+        self.toolbar.open = None;
     }
 
     fn toggle_table(&mut self) {
@@ -656,6 +685,8 @@ impl App {
             return;
         }
         self.scene.selection = self.scene.pick(ray);
+        // Окно закрывало бы сведения о выбранном.
+        self.toolbar.open = None;
         self.order_refused = false;
         log::debug!("Выбрано: {:?}", self.scene.selection);
         self.update_title();

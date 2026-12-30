@@ -19,12 +19,12 @@ const HEADER: usize = 1;
 /// Клетка таблицы: чья работа и какая.
 pub type Cell = (SettlerId, Duty);
 
-/// Где стоит таблица. `bottom`: над чем она, обычно над кнопками внизу экрана.
+/// Где стоит таблица. `column`: столбик кнопок в левом нижнем углу.
 #[derive(Clone, Copy)]
 pub struct Layout {
     pub cell: Vec2,
     pub screen: Vec2,
-    pub bottom: f32,
+    pub column: Rect,
 }
 
 impl Layout {
@@ -37,8 +37,17 @@ impl Layout {
         let columns = NAME + COLUMN * Duty::ALL.len() as f32 + 1.0;
         let rows = (HEADER + settlers + 1) as f32 * ROW + 0.5;
         let size = (Vec2::new(columns, rows) * self.cell).round();
-        let left = ((self.screen.x - size.x) / 2.0).max(0.0);
-        let top = (self.bottom - size.y - self.gap()).max(0.0);
+        // Посередине, но не на столбике. Снизу справа кнопки скорости.
+        let speed = (self.cell.y * 2.6).round();
+        let beside = self.column.min.x + self.column.size.x + self.gap();
+        let mut left = ((self.screen.x - size.x) / 2.0).max(beside);
+        let mut bottom = self.screen.y - speed;
+        if left + size.x > self.screen.x {
+            // Рядом не помещается: встаём над столбиком.
+            left = ((self.screen.x - size.x) / 2.0).max(0.0);
+            bottom = bottom.min(self.column.min.y - self.gap());
+        }
+        let top = (bottom - size.y).max(0.0);
         Rect {
             min: Vec2::new(left, top).round(),
             size,
@@ -186,7 +195,10 @@ mod tests {
     const LAYOUT: Layout = Layout {
         cell: Vec2::new(9.0, 18.0),
         screen: Vec2::new(1280.0, 720.0),
-        bottom: 670.0,
+        column: Rect {
+            min: Vec2::new(6.0, 600.0),
+            size: Vec2::new(153.0, 114.0),
+        },
     };
 
     #[test]

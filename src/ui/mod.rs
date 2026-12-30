@@ -30,7 +30,8 @@ pub struct Line {
 pub enum Anchor {
     TopLeft,
     TopRight,
-    BottomLeft,
+    /// Столько пикселей слева уже занято.
+    BottomLeft(u32),
     Center,
 }
 
@@ -116,7 +117,10 @@ impl Panel {
         let min = match self.anchor {
             Anchor::TopLeft => Vec2::splat(margin(cell)),
             Anchor::TopRight => Vec2::new(screen.x - size.x - margin(cell), margin(cell)),
-            Anchor::BottomLeft => Vec2::new(margin(cell), screen.y - size.y - margin(cell)),
+            Anchor::BottomLeft(taken) => Vec2::new(
+                taken as f32 + margin(cell),
+                screen.y - size.y - margin(cell),
+            ),
             Anchor::Center => (screen - size) / 2.0,
         };
         // Целые пиксели, иначе буквы станут рваными. В крошечном окне панель

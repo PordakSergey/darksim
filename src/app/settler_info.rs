@@ -69,7 +69,7 @@ pub fn panel(settler: &Settler, scene: &Scene) -> Panel {
         tone: Tone::Hint,
     }));
     Panel {
-        anchor: Anchor::BottomLeft,
+        anchor: Anchor::BottomLeft(0),
         lines,
         dims_screen: false,
     }
