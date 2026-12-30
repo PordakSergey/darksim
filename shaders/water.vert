@@ -21,7 +21,10 @@ void main() {
     vec2 corner = globals.camera.xz + CORNERS[gl_VertexIndex] * HALF_LENGTH;
     // Море медленно дышит. На пологом пляже даже пара сантиметров заметно
     // двигает кромку воды.
+    // Издалека этот сдвиг меньше пикселя, и кромка мерцала бы: с высоты море
+    // спокойно.
     float swell = 0.022 * sin(globals.camera.w * 0.75);
+    swell *= 1.0 - smoothstep(45.0, 100.0, globals.camera.y);
     out_position = vec3(corner.x, swell, corner.y);
     gl_Position = globals.view_proj * vec4(out_position, 1.0);
     out_distance = gl_Position.w;

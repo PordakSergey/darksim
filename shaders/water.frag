@@ -90,19 +90,29 @@ vec3 waves(vec2 point, float footprint, float time, out vec2 broad) {
 // ---- Пена ----
 
 // Кружево пены: 0 нет, 1 сплошная.
-float foam_at(vec2 point, float shore, float time) {
-    float lace = noise(point * 4.0 + vec2(time * 0.15, -time * 0.09));
-    lace = 0.55 * lace + 0.45 * noise(point * 11.0 - vec2(time * 0.16, time * 0.20));
+// Всё, что мельче пикселя (footprint), заменяем средним значением. Иначе в
+// пиксель попадала бы то пена, то вода, и берег издалека мерцал бы.
+float foam_at(vec2 point, float shore, float time, float footprint) {
+    float coarse = noise(point * 4.0 + vec2(time * 0.15, -time * 0.09));
+    float fine = noise(point * 11.0 - vec2(time * 0.16, time * 0.20));
+    float far = smoothstep(0.05, 0.16, footprint);
+    float lace = 0.55 * mix(coarse, 0.5, far) + 0.45 * mix(fine, 0.5, smoothstep(0.02, 0.06, footprint));
     // Полоса у самой кромки то набегает, то отступает.
     float swell = 0.5 + 0.5 * sin(time * 0.9 + noise(point * 0.35) * 9.0);
-    float edge = 1.0 - smoothstep(0.0, 0.25 + 0.45 * swell, shore);
+    float width = 0.25 + 0.45 * swell;
+    // Уже пикселя полоса не бывает: вместо этого она шире, но бледнее.
+    float drawn = width + footprint;
+    float edge = (1.0 - smoothstep(0.0, drawn, shore)) * width / drawn;
     // Гребни, которые идут к берегу и по дороге тают.
     float rolling = sin(shore * 3.6 + time * 1.1 + noise(point * 0.6) * 5.0);
-    float crests = smoothstep(0.80, 1.0, rolling) * (1.0 - smoothstep(0.5, 2.4, shore));
+    float crest = mix(smoothstep(0.80, 1.0, rolling), 0.10, smoothstep(0.12, 0.40, footprint));
+    float crests = crest * (1.0 - smoothstep(0.5, 2.4, shore));
     // Вдоль берега пена лежит пятнами, а не сплошной обводкой.
     float patches = smoothstep(0.25, 0.75, noise(point * 0.55 + vec2(time * 0.04, 0.0)));
     float amount = max(edge * mix(0.45, 0.95, patches), crests * patches * 0.75);
-    return smoothstep(1.0 - amount, 1.5 - amount, lace);
+    // Без кружева остаётся ровная полупрозрачная пена, поэтому и порог мягче.
+    float soft = 0.30 * far;
+    return smoothstep(1.0 - amount - soft, 1.5 - amount + soft, lace);
 }
 
 // ---- Течение ----
@@ -236,10 +246,10 @@ void main() {
     }
 
     // Прибой бывает только у моря.
-    float foam = foam_at(point, shore, time) * (1.0 - inland);
+    float foam = foam_at(point, shore, time, footprint) * (1.0 - inland);
     // Барашки на открытой воде при сильном ветре.
     float caps = smoothstep(0.45, 0.80, wave.z) * smoothstep(0.55, 0.95, wind);
-    foam = max(foam, caps * noise(point * 5.0 + time * 0.3) * 0.7);
+    foam = max(foam, caps * mix(noise(point * 5.0 + time * 0.3), 0.5, smoothstep(0.04, 0.13, footprint)) * 0.7);
     foam *= 1.0 - inland;
     // На реке пенятся струи: на глубине чуть, на камнях брода сильно.
     float froth = smoothstep(mix(0.68, 0.58, ford), mix(0.90, 0.84, ford), streak);

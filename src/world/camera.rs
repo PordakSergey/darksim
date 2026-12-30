@@ -18,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use super::picking::Ray;
 
 const FOV_Y: f32 = 50.0_f32.to_radians();
-const NEAR: f32 = 0.1;
+/// Ближе этой доли расстояния до цели ничего не рисуем. От ближней границы
+/// зависит точность глубины вдали: будь она всегда в 10 см, с высоты песок и
+/// вода у берега спорили бы, кто выше, и кромка мерцала бы.
+const NEAR_SHARE: f32 = 0.02;
 /// Хватает и на самую большую карту.
 const FAR: f32 = 900.0;
 
@@ -146,7 +149,7 @@ impl Camera {
         let view = look_to_mat4(self.position(), self.forward(), Vec3::Y);
         // Вариант «directx»: Y вверх, глубина 0..1. Глубина у Vulkan такая же,
         // а ось Y переворачивает рендер (см. viewport в render/mod.rs).
-        perspective(FOV_Y, aspect, NEAR, FAR) * view
+        perspective(FOV_Y, aspect, self.distance * NEAR_SHARE, FAR) * view
     }
 
     /// Луч из камеры через точку экрана: действие, обратное `view_projection`.
