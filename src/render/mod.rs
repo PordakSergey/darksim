@@ -420,7 +420,10 @@ impl Renderer {
         self.timer.read(&self.ctx.device, self.current_frame)?;
 
         // 3. Записываем данные кадра и команды.
-        let globals = Globals::new(scene, camera, swapchain.aspect(), self.shadow.size());
+        let mut globals = Globals::new(scene, camera, swapchain.aspect(), self.shadow.size());
+        if !self.quality.mist {
+            globals = globals.without_mist();
+        }
         frame.globals.write(&[globals])?;
         frame.mirror_globals.write(&[globals.mirrored()])?;
         let (mut instances, lists) =

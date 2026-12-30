@@ -1,4 +1,4 @@
-//! `config/weather.toml`: дождь, снегопады и жара.
+//! `config/weather.toml`: дождь, снегопады, туман и жара.
 
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -27,6 +27,7 @@ pub struct ChancesConfig {
     pub overcast: u32,
     pub rain: u32,
     pub heat: u32,
+    pub fog: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -76,7 +77,13 @@ impl Section for WeatherConfig {
             ("autumn", &self.autumn),
             ("winter", &self.winter),
         ] {
-            let all = [chances.clear, chances.overcast, chances.rain, chances.heat];
+            let all = [
+                chances.clear,
+                chances.overcast,
+                chances.rain,
+                chances.heat,
+                chances.fog,
+            ];
             ensure!(all.iter().all(|&one| one <= 1000), "{name}: не больше 1000");
             ensure!(
                 all.iter().any(|&one| one > 0),

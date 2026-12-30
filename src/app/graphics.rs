@@ -14,6 +14,8 @@ pub struct Graphics {
     pub reflections: bool,
     /// Дешёвое, поэтому включено в каждом наборе.
     pub smoothing: bool,
+    /// Туман у земли.
+    pub mist: bool,
     pub sharpness: Sharpness,
 }
 
@@ -128,6 +130,7 @@ impl Preset {
                 grass: GrassAmount::Sparse,
                 reflections: false,
                 smoothing: true,
+                mist: false,
                 sharpness: Sharpness::ThreeQuarters,
             },
             Self::Medium => Graphics {
@@ -136,6 +139,7 @@ impl Preset {
                 grass: GrassAmount::Sparse,
                 reflections: true,
                 smoothing: true,
+                mist: true,
                 sharpness: Sharpness::Full,
             },
             Self::High => Graphics {
@@ -144,6 +148,7 @@ impl Preset {
                 grass: GrassAmount::Thick,
                 reflections: true,
                 smoothing: true,
+                mist: true,
                 sharpness: Sharpness::Full,
             },
         }
@@ -206,6 +211,7 @@ impl Graphics {
             },
             reflections: self.reflections,
             smoothing: self.smoothing,
+            mist: self.mist,
             scale: match self.sharpness {
                 Sharpness::Half => 0.5,
                 Sharpness::ThreeQuarters => 0.75,

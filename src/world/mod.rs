@@ -1,6 +1,7 @@
 //! Игровой мир: что в нём есть и откуда мы на него смотрим.
 //! Ничего не знает о Vulkan и об окне.
 
+mod air;
 mod area;
 mod blueprints;
 mod bushes;

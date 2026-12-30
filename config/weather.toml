@@ -13,24 +13,28 @@ clear = 40
 overcast = 25
 rain = 35
 heat = 0
+fog = 12
 
 [summer]
 clear = 40
 overcast = 10
 rain = 20
 heat = 30
+fog = 6
 
 [autumn]
 clear = 25
 overcast = 30
 rain = 45
 heat = 0
+fog = 22
 
 [winter]
 clear = 30
 overcast = 15
 rain = 55
 heat = 0
+fog = 8
 
 [rain]
 # На сколько градусов в дождь холоднее.

@@ -215,6 +215,7 @@ pub fn weather_name(conditions: Conditions) -> &'static str {
         Conditions::Rain => "дождь",
         Conditions::Snow => "снег",
         Conditions::Heat => "жара",
+        Conditions::Fog => "туман",
     }
 }
 

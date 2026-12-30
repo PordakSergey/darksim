@@ -7,8 +7,9 @@ layout(set = 0, binding = 2) uniform sampler2D light_mask;
 
 // С какого расстояния начинается туман и где он скрывает всё.
 // В долях самого большого расстояния до камеры: на большой карте туман дальше.
+// Ночная дымка и туман приближают его.
 float fog_amount(float distance) {
-    return smoothstep(0.80, 2.64, distance / globals.climate.w);
+    return smoothstep(0.80, 2.64, distance / globals.climate.w * (1.0 + 0.5 * globals.air.y));
 }
 
 // Доля солнечного света в точке: 0 в тени, 1 на свету.

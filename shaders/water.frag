@@ -6,6 +6,7 @@
 #include "globals.glsl"
 #include "lighting.glsl"
 #include "noise.glsl"
+#include "air.glsl"
 #include "rain.glsl"
 
 // Мир, отражённый в воде (см. src/render/water.rs).
@@ -182,7 +183,7 @@ void main() {
     vec3 normal = normalize(vec3(-wave.x, 1.0, -wave.y));
     vec3 to_camera = normalize(globals.camera.xyz - in_position);
 
-    float lit = sun_visibility(in_position, vec3(0.0, 1.0, 0.0));
+    float lit = sun_visibility(in_position, vec3(0.0, 1.0, 0.0)) * cloud_light(point);
     vec3 sun = globals.sun_color.rgb * lit;
     float sun_height = max(dot(normal, globals.to_sun.xyz), 0.0);
     vec3 local = local_light(in_position, normal, LIGHT_WRAP);
@@ -245,8 +246,13 @@ void main() {
     foam = max(foam, froth * mix(0.30, 0.55, ford));
     color = mix(color, FOAM * light, foam * 0.85);
 
+    // Над озером и рекой туман гуще, чем на суше, а в открытом море его сдувает.
+    // Меняется от берега, чтобы не было шва.
+    float mist = mist_amount(in_position, mix(1.0, mix(0.45, 1.9, inland), smoothstep(0.0, 5.0, shore)));
+    color = mix(color, mist_color(local), mist);
+
     float fog = fog_amount(in_distance);
     // Свечение магии видно и в отражении.
-    float glow = mirrored.a * fresnel * (1.0 - foam) * (1.0 - fog);
+    float glow = mirrored.a * fresnel * (1.0 - foam) * (1.0 - fog) * (1.0 - mist);
     out_color = vec4(mix(color, globals.fog_color.rgb, fog), glow);
 }

@@ -1,4 +1,4 @@
-//! Погода: ясно, пасмурно, дождь или снег, жара. Сменяется сама, а как часто,
+//! Погода: ясно, пасмурно, туман, дождь или снег, жара. Сменяется сама, а как часто,
 //! зависит от времени года.
 
 mod snowfall;
@@ -16,6 +16,7 @@ pub enum Conditions {
     Rain,
     Snow,
     Heat,
+    Fog,
 }
 
 /// Что задумала погода. Дождь это будет или снег, решает мороз.
@@ -26,6 +27,7 @@ enum Spell {
     Overcast,
     Wet,
     Heat,
+    Fog,
 }
 
 /// Снег. Накапливается в мороз и тает в тепло, поэтому его нельзя просто
@@ -53,6 +55,7 @@ pub struct Weather {
     pub clouds: f32,
     pub rain: f32,
     pub heat: f32,
+    pub fog: f32,
     /// Насколько земля мокрая и насколько выгорела трава.
     pub wet: f32,
     pub dry: f32,
@@ -82,6 +85,7 @@ impl Weather {
             (Spell::Overcast, chances.overcast),
             (Spell::Wet, chances.rain),
             (Spell::Heat, chances.heat),
+            (Spell::Fog, chances.fog),
         ];
         let total: u32 = all.iter().map(|(_, weight)| weight).sum();
         let mut place = chance(0) * total as f32;
@@ -111,6 +115,7 @@ impl Scene {
             Spell::Wet if is_frost => Conditions::Snow,
             Spell::Wet => Conditions::Rain,
             Spell::Heat => Conditions::Heat,
+            Spell::Fog => Conditions::Fog,
         }
     }
 
@@ -189,11 +194,18 @@ impl Scene {
         let clouds = match now {
             Conditions::Rain | Conditions::Snow => 1.0,
             Conditions::Overcast => 0.75,
+            Conditions::Fog => 0.60,
             Conditions::Clear | Conditions::Heat => 0.0,
         };
         approach(&mut weather.clouds, clouds, step);
         approach(&mut weather.rain, amount(now == Conditions::Rain), step);
         approach(&mut weather.heat, amount(now == Conditions::Heat), step);
+        // Туман собирается и тает медленнее, чем находят тучи: часа за два.
+        approach(
+            &mut weather.fog,
+            amount(now == Conditions::Fog),
+            hours * 0.5,
+        );
         approach(
             &mut self.snow.falling,
             amount(now == Conditions::Snow),
@@ -219,8 +231,9 @@ impl Scene {
             Conditions::Overcast => Spell::Overcast,
             Conditions::Rain | Conditions::Snow => Spell::Wet,
             Conditions::Heat => Spell::Heat,
+            Conditions::Fog => Spell::Fog,
         };
-        self.change_weather(1.0);
+        self.change_weather(3.0);
     }
 }
 

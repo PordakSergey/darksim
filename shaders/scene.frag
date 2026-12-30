@@ -10,6 +10,7 @@
 layout(set = 0, binding = 3) uniform sampler2D cover_map;
 
 #include "noise.glsl"
+#include "air.glsl"
 #include "foliage.glsl"
 #include "snow.glsl"
 #include "ring.glsl"
@@ -120,9 +121,10 @@ void main() {
         sun = max(dot(normal, globals.to_sun.xyz) * 0.75 + 0.25, 0.0);
     }
     if (sun > 0.0) {
-        sun *= sun_visibility(in_position, normal);
+        sun *= sun_visibility(in_position, normal) * cloud_light(in_position.xz);
     }
-    vec3 light = globals.ambient.rgb + globals.sun_color.rgb * sun + local_light(in_position, normal, is_roof ? 0.0 : LIGHT_WRAP);
+    vec3 local = local_light(in_position, normal, is_roof ? 0.0 : LIGHT_WRAP);
+    vec3 light = globals.ambient.rgb + globals.sun_color.rgb * sun + local;
 
     // Магия и огонь светятся всегда, окна (отрицательное значение) в темноте.
     // Днём окно почти чёрное: внутри дома темнее, чем снаружи.
@@ -206,6 +208,12 @@ void main() {
         color = mix(color, clamp(light, vec3(0.55), vec3(0.95)), ring.x);
     }
 
+    // В комнатах тумана нет. Магию и огонь он приглушает, но не прячет.
+    if (is_roof || !is_sheltered(in_position.xz)) {
+        float mist = mist_amount(in_position, 1.0) * (1.0 - 0.6 * abs(glow));
+        color = mix(color, mist_color(local), mist);
+        glow *= 1.0 - mist;
+    }
     float fog = fog_amount(in_distance);
     out_color = vec4(mix(color, globals.fog_color.rgb, fog), glow * (1.0 - fog));
 }

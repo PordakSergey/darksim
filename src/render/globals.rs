@@ -42,6 +42,9 @@ pub struct Globals {
     /// Насколько сильно идёт дождь, мокра земля и выгорела трава. От 0 до 1.
     /// Четвёртое число: как далеко отъезжает камера, по нему считается туман.
     climate: [f32; 4],
+    /// Туман у земли, дымка вдали, сплошной ли туман, тени облаков
+    /// (см. `shaders/air.glsl`).
+    air: [f32; 4],
     /// Кольцо вокруг выбранного: середина и радиус, 0 если его нет.
     selection: [f32; 4],
     /// Используется только первое число: шейдер ждёт данные кусками по 16 байт.
@@ -55,6 +58,7 @@ impl Globals {
         let sky = Sky::at(scene.time).in_weather(scene.weather.clouds, scene.weather.heat);
         let wind = scene.wind;
         let leaves = scene.leaves();
+        let air = scene.air();
         let direction = wind.direction();
         let (sun_view_proj, texel) = sun_matrix(
             sky.to_light,
@@ -87,12 +91,19 @@ impl Globals {
                 scene.weather.dry,
                 Camera::max_distance(scene.map.length()),
             ],
+            air: [air.mist, air.haze, air.even, air.cloud_shadows],
             selection: scene
                 .selection_ring()
                 .map_or([0.0; 4], |ring| ring.center.extend(ring.radius).to_array()),
             light_count: [nearest.len() as u32, 0, 0, 0],
             lights,
         }
+    }
+
+    /// Без тумана у земли: игрок может выключить его в настройках.
+    pub fn without_mist(mut self) -> Self {
+        self.air[0] = 0.0;
+        self
     }
 
     /// Те же данные для зеркальной камеры: мир перевёрнут относительно воды.
